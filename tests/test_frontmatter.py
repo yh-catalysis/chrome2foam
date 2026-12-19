@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from chrome2foam import fetcher
-from chrome2foam.cli import _source_url
+from chrome2foam.cli import _saved_frontmatter
 from chrome2foam.fetcher import save_markdown
 from chrome2foam.frontmatter import split_frontmatter
 from chrome2foam.models import Article
@@ -189,5 +189,12 @@ def test_dumped_yaml_round_trips() -> None:
         '---\ntitle: "say "hi""\nsource: "https://example.com/a"\n---\n',
     ],
 )
-def test_source_url(text: str) -> None:
-    assert _source_url(text) == "https://example.com/a"
+def test_saved_frontmatter_source(text: str) -> None:
+    frontmatter = _saved_frontmatter(text)
+    assert frontmatter is not None
+    assert frontmatter["source"] == "https://example.com/a"
+
+
+def test_saved_frontmatter_without_source() -> None:
+    assert _saved_frontmatter('---\ntitle: "x"\n---\n') is None
+    assert _saved_frontmatter("# No front matter\n") is None

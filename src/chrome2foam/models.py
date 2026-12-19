@@ -23,6 +23,8 @@ class Article(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     # When the bookmark was added in Chrome (naive UTC); None when Chrome has no time.
     bookmarked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    # When sync found the bookmark gone from Chrome (naive UTC); only FETCHED rows are kept then.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
 
     def __repr__(self) -> str:
         return f"<Article url={self.url!r} status={self.status!r}>"

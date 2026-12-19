@@ -31,7 +31,10 @@ def init_db(db_path: str | Path = _DEFAULT_DB):
 
 
 # Columns added after the first release, as (table, column, SQL type).
-_ADDED_COLUMNS = [("articles", "bookmarked_at", "DATETIME")]
+_ADDED_COLUMNS = [
+    ("articles", "bookmarked_at", "DATETIME"),
+    ("articles", "removed_at", "DATETIME"),
+]
 
 
 def _add_missing_columns(engine) -> None:

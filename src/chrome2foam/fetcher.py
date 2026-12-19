@@ -19,14 +19,38 @@ from chrome2foam.frontmatter import (
 from chrome2foam.models import Article
 
 _MAX_REASON_CHARS = 200
+# The reason the endpoint gives when the source site answered with a non-2xx status.
+_SOURCE_STATUS = re.compile(r"^Failed to fetch \S+: HTTP (\d{3})\b")
+_GONE_STATUSES = frozenset({404, 410})
 
 
 class FetchError(Exception):
-    """The endpoint answered with a non-2xx status."""
+    """The endpoint answered with a non-2xx status.
+
+    ``status_code`` is the endpoint's status.  ``source_status_code`` is the
+    status of the source site, when the reason in the body names it.
+    """
+
+    def __init__(
+        self, message: str, status_code: int, source_status_code: int | None = None
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.source_status_code = source_status_code
+
+    @property
+    def gone(self) -> bool:
+        """Whether the source site says the page no longer exists (404 or 410)."""
+        return self.source_status_code in _GONE_STATUSES
+
+
+def _source_status(reason: str) -> int | None:
+    m = _SOURCE_STATUS.match(reason)
+    return int(m.group(1)) if m else None
 
 
 def _error_reason(resp: httpx.Response) -> str:
-    """Return the reason the endpoint gave in its body, or the start of the body."""
+    """Return the reason the endpoint gave in its body, or the whole body."""
     try:
         error = resp.json()["error"]
     except (ValueError, KeyError, TypeError):
@@ -37,7 +61,7 @@ def _error_reason(resp: httpx.Response) -> str:
         reason = error
     else:
         reason = resp.text
-    return _shorten(reason)
+    return reason
 
 
 def _shorten(reason: str) -> str:
@@ -88,8 +112,13 @@ def fetch_markdown(
     )
     if not resp.is_success:
         status = f"HTTP {resp.status_code} {resp.reason_phrase}".rstrip()
-        reason = _error_reason(resp)
-        raise FetchError(f"{status}: {reason}" if reason else status)
+        full_reason = _error_reason(resp)
+        reason = _shorten(full_reason)
+        raise FetchError(
+            f"{status}: {reason}" if reason else status,
+            resp.status_code,
+            _source_status(" ".join(full_reason.split())),
+        )
     try:
         body = resp.json()
         markdown = body["markdown"]
