@@ -46,7 +46,9 @@ chrome2foam sync
 Reads Chrome's `Bookmarks` JSON and UPSERTs entries into the local SQLite database:
 
 - **New** bookmarks are added with status `PENDING`.
-- **Existing** bookmarks have their `title` and `folder_path` updated to match Chrome.
+- **Existing** bookmarks have their `title`, `folder_path` and `bookmarked_at` updated to match Chrome.
+- `bookmarked_at` is the time the bookmark was added in Chrome (`date_added` in the JSON).
+  A DB created by an older version gets this column on the next run.
 - Bookmarks **deleted from Chrome** are removed from the DB (inbox Markdown files are intentionally kept).
 - The `inbox` directory is scanned to restore `FETCHED` status for already-saved files,
   recovering gracefully from interrupted fetch runs.
@@ -143,6 +145,7 @@ Each saved file starts with a single front matter block:
 title: Bookmark name
 source: https://example.com/article
 date: 2026-01-01
+bookmarked: 2025-04-01
 category: Bookmarks Bar/Tech
 description: ...
 page_title: Article title - Site name
@@ -154,7 +157,10 @@ tags:
 # Article title
 ```
 
-`title`, `source`, `date` (the day the article was fetched) and `category` (the bookmark folder) come from chrome2foam.
+`title`, `source`, `date`, `bookmarked` and `category` (the bookmark folder) come from chrome2foam.
+`date` is the day the article was fetched; `bookmarked` is the day the bookmark was added in Chrome,
+in the local time zone of the machine that runs `fetch`.
+`bookmarked` is left out when Chrome has no time for the bookmark.
 If the returned Markdown starts with its own front matter, its keys are moved into this block,
 because Foam reads only the block at the very start of the file.
 When a key appears in both, chrome2foam's value is kept; a different `title` from the endpoint is kept as `page_title`.
@@ -270,7 +276,9 @@ chrome2foam sync
 ChromeのBookmarks JSONを読み込み、SQLiteにUPSERT:
 
 - **新規**ブックマークは `PENDING` として追加。
-- **既存**ブックマークは `title` と `folder_path` を最新値に更新。
+- **既存**ブックマークは `title`、`folder_path`、`bookmarked_at` を最新値に更新。
+- `bookmarked_at` は Chrome にブックマークを追加した日時（JSON の `date_added`）。
+  古い版で作った DB には、次の実行時にこの列を足す。
 - Chromeから**削除**されたブックマークはDBからも除去（inboxのMarkdownは保持）。
 - inboxディレクトリをスキャンし、保存済みMarkdownに対応する記事を `FETCHED` に復元
   （中断したfetchを続きから再開できる）。
@@ -364,6 +372,7 @@ chrome2foam fetch --endpoint https://... --secret your_token
 title: ブックマークの名前
 source: https://example.com/article
 date: 2026-01-01
+bookmarked: 2025-04-01
 category: Bookmarks Bar/Tech
 description: ...
 page_title: 記事のタイトル - サイト名
@@ -375,7 +384,9 @@ tags:
 # 記事のタイトル
 ```
 
-`title`、`source`、`date`（記事を取得した日）、`category`（ブックマークのフォルダ）は chrome2foam が書きます。
+`title`、`source`、`date`、`bookmarked`、`category`（ブックマークのフォルダ）は chrome2foam が書きます。
+`date` は記事を取得した日、`bookmarked` は Chrome にブックマークを追加した日です。
+`bookmarked` は `fetch` を実行したマシンのタイムゾーンの日付で、Chrome に追加日時がないブックマークでは省きます。
 返ってきた Markdown が自身のフロントマターで始まるときは、そのキーをこのブロックに移します。
 Foam はファイルの先頭のブロックだけをフロントマターとして読むためです。
 同じキーがあるときは chrome2foam の値を残し、エンドポイントの `title` が違えば `page_title` として残します。

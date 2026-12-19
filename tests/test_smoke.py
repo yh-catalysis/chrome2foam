@@ -19,7 +19,13 @@ BOOKMARKS = {
             "type": "folder",
             "name": "Bar",
             "children": [
-                {"type": "url", "name": "Article", "url": "https://example.com/article"},
+                {
+                    "type": "url",
+                    "name": "Article",
+                    "url": "https://example.com/article",
+                    # 2025-04-01T12:00:00Z: the same day in every time zone from UTC-11 to UTC+11.
+                    "date_added": str((1743508800 + 11644473600) * 1_000_000),
+                },
                 # The default filter rules ignore top-level pages.
                 {"type": "url", "name": "Top", "url": "https://example.com/"},
             ],
@@ -83,7 +89,9 @@ def test_sync_filter_fetch(
 
     saved = list(Path("inbox/Bar").glob("*-Article.md"))
     assert len(saved) == 1
-    assert "# Hello" in saved[0].read_text(encoding="utf-8")
+    text = saved[0].read_text(encoding="utf-8")
+    assert "# Hello" in text
+    assert "\nbookmarked: 2025-04-01\n" in text
 
     assert _run("folders", "--status", "FETCHED").strip() == "Bar"
     assert "No ERROR articles." in _run("errors")

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -64,14 +64,26 @@ def fetch_markdown(
         return resp.text
 
 
+def local_date(utc: datetime) -> date:
+    """Return the local calendar date of a naive UTC datetime."""
+    return utc.replace(tzinfo=timezone.utc).astimezone().date()
+
+
 def build_frontmatter(article: Article) -> dict[str, Any]:
-    """Return the front matter chrome2foam writes for *article*."""
-    return {
+    """Return the front matter chrome2foam writes for *article*.
+
+    ``date`` is the day the article was fetched; ``bookmarked`` is the day the
+    bookmark was added in Chrome, omitted when Chrome has no time for it.
+    """
+    frontmatter: dict[str, Any] = {
         "title": article.title,
         "source": article.url,
         "date": date.today(),
-        "category": article.folder_path,
     }
+    if article.bookmarked_at is not None:
+        frontmatter["bookmarked"] = local_date(article.bookmarked_at)
+    frontmatter["category"] = article.folder_path
+    return frontmatter
 
 
 def sanitize_filename(name: str, max_bytes: int = 180) -> str:

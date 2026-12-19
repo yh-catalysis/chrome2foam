@@ -19,7 +19,10 @@ class Article(Base):
     title: Mapped[str] = mapped_column(String, default="")
     folder_path: Mapped[str] = mapped_column(String, default="")
     status: Mapped[str] = mapped_column(String, default="PENDING")
+    # When the row was first inserted into the DB.
     added_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # When the bookmark was added in Chrome (naive UTC); None when Chrome has no time.
+    bookmarked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
 
     def __repr__(self) -> str:
         return f"<Article url={self.url!r} status={self.status!r}>"

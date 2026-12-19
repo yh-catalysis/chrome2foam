@@ -1,16 +1,36 @@
-"""Parse Chrome Bookmarks JSON and yield (url, title, folder_path) tuples."""
+"""Parse Chrome Bookmarks JSON and yield one dict per bookmark."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Generator
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
+
+# Chrome stores times as microseconds since 1601-01-01 UTC (the Windows epoch).
+_CHROME_EPOCH = datetime(1601, 1, 1)
 
 
-def parse_bookmarks(path: str | Path) -> Generator[dict[str, str], None, None]:
+def chrome_time(value: object) -> datetime | None:
+    """Convert a Chrome timestamp to a naive UTC datetime, or None if it is missing or 0."""
+    try:
+        micros = int(str(value))
+    except ValueError:
+        return None
+    if micros <= 0:
+        return None
+    try:
+        return _CHROME_EPOCH + timedelta(microseconds=micros)
+    except OverflowError:
+        return None
+
+
+def parse_bookmarks(path: str | Path) -> Generator[dict[str, Any], None, None]:
     """Read a Chrome *Bookmarks* JSON file and yield bookmark dicts.
 
-    Each yielded dict has keys: ``url``, ``title``, ``folder_path``.
+    Each yielded dict has keys: ``url``, ``title``, ``folder_path`` and
+    ``bookmarked_at`` (naive UTC datetime, or None when Chrome has no time).
     """
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
@@ -25,7 +45,7 @@ def parse_bookmarks(path: str | Path) -> Generator[dict[str, str], None, None]:
 def _walk(
     node: dict,
     parts: list[str],
-) -> Generator[dict[str, str], None, None]:
+) -> Generator[dict[str, Any], None, None]:
     """Recursively walk a bookmark node tree."""
     node_type = node.get("type")
 
@@ -34,6 +54,7 @@ def _walk(
             "url": node["url"],
             "title": node.get("name", ""),
             "folder_path": "/".join(parts),
+            "bookmarked_at": chrome_time(node.get("date_added")),
         }
     elif node_type == "folder":
         folder_name = node.get("name", "")
