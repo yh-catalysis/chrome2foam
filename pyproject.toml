@@ -1,6 +1,6 @@
 [project]
 name = "chrome2foam"
-version = "0.3.0"
+version = "0.4.0"
 description = "Sync Chrome bookmarks to SQLite and convert articles to Markdown via Cloudflare Workers."
 readme = "README.md"
 license = "MIT"
