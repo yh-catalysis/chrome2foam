@@ -236,6 +236,50 @@ Brings the front matter of Markdown files saved by older versions up to date:
 Files that are already up to date and files without front matter are not touched.
 `--dry-run` lists the files that would change and what would change, without writing.
 
+#### 7. `tag` - Tag saved articles
+
+```bash
+chrome2foam tag --dry-run --limit 5
+chrome2foam tag
+```
+
+Adds tags to saved articles whose front matter has no `tags` or `tags: []`,
+for example when the endpoint ran out of its daily quota for tagging.
+The source sites are not fetched again: `tag` reads the saved files and asks an
+OpenAI-compatible Chat Completions API (`POST {base-url}/chat/completions`),
+so a local LLM and a cloud API both work.
+Only the title, category, description and the start of the body (`--max-chars`, 2000 by default) are sent.
+The tags are written to the first front matter block; articles that already have tags
+and files without front matter are not touched.
+Run `migrate` first: files that still have a second front matter block are skipped.
+
+Set the API in `.env` or pass it as options. There is no default model, because the models
+on offer differ by API; list them with `curl <base-url>/models`.
+
+```env
+# Local LLM, e.g. Ollama (http://localhost:11434/v1) or LM Studio (http://localhost:1234/v1)
+CHROME2FOAM_TAG_BASE_URL=http://localhost:11434/v1
+CHROME2FOAM_TAG_MODEL=<a model listed by /models>
+
+# Cloud API: its OpenAI-compatible base URL and an API key
+# CHROME2FOAM_TAG_BASE_URL=https://<api-host>/v1
+# CHROME2FOAM_TAG_MODEL=<a model listed by /models>
+# CHROME2FOAM_TAG_API_KEY=<your API key>
+
+# Optional: sent as reasoning_effort only when set, to turn down a reasoning model.
+# Leave it empty for APIs that do not accept it.
+# CHROME2FOAM_TAG_REASONING_EFFORT=none
+```
+
+- `--dry-run` asks for tags and shows them without writing files; add `--limit` to try a few articles first.
+- `--force` tags articles that already have tags, too.
+- `--concurrency` (1 by default) sends several requests at a time; `--retries` (2 by default)
+  retries timeouts, 429, 5xx and replies without a JSON array.
+- `--prompt-file` replaces the default system prompt, for example to choose the language of the tags.
+  The reply must contain a JSON array of strings. By default, tags are in the language of the article.
+
+Each file is written as soon as its tags arrive. After an interruption, run `tag` again to go on with the rest.
+
 ### Migration Notes
 
 #### v0.1.x → v0.2.0 (breaking change)
@@ -494,6 +538,47 @@ chrome2foam migrate
 
 すでに今の形のファイルと、フロントマターのないファイルは変更しません。
 `--dry-run` を付けると、書き込まずに、変わるファイルと変わる内容だけを表示します。
+
+#### 7. `tag` - 保存済みの記事にタグを付ける
+
+```bash
+chrome2foam tag --dry-run --limit 5
+chrome2foam tag
+```
+
+フロントマターに `tags` がない、または `tags: []` の記事にタグを付けます。
+エンドポイントがタグ生成の1日の枠を使い切ったときなどに使います。
+元のサイトには再びアクセスしません。保存済みのファイルを読み、OpenAI 互換の Chat Completions API
+（`POST {base-url}/chat/completions`）にタグを尋ねるので、ローカルの LLM でもクラウドの API でも使えます。
+送るのはタイトル・カテゴリ・説明と本文の冒頭（`--max-chars`、既定は2000文字）だけです。
+タグは先頭のフロントマターに書きます。タグのある記事と、フロントマターのないファイルは変更しません。
+先に `migrate` を実行してください。2つ目のフロントマターが残っているファイルは飛ばします。
+
+API は `.env` か引数で指定します。使えるモデルは API によって違うので、モデル名の既定値はありません。
+`curl <base-url>/models` で一覧を確かめてください。
+
+```env
+# ローカルの LLM。例: Ollama（http://localhost:11434/v1）、LM Studio（http://localhost:1234/v1）
+CHROME2FOAM_TAG_BASE_URL=http://localhost:11434/v1
+CHROME2FOAM_TAG_MODEL=<model の一覧にあるモデル>
+
+# クラウドの API: OpenAI 互換のベース URL と API キー
+# CHROME2FOAM_TAG_BASE_URL=https://<api-host>/v1
+# CHROME2FOAM_TAG_MODEL=<model の一覧にあるモデル>
+# CHROME2FOAM_TAG_API_KEY=<API キー>
+
+# 任意: 指定したときだけ reasoning_effort として送る。推論するモデルの思考を抑えるのに使う。
+# 受け付けない API では空のままにする。
+# CHROME2FOAM_TAG_REASONING_EFFORT=none
+```
+
+- `--dry-run` はタグを尋ねて表示するだけで、ファイルに書きません。`--limit` で数件だけ試せます。
+- `--force` を付けると、タグのある記事にも付け直します。
+- `--concurrency`（既定は1）で同時に送る数、`--retries`（既定は2）でタイムアウト・429・5xx・JSON の配列がない応答を再試行する回数を指定します。
+- `--prompt-file` で既定のシステムプロンプトを差し替えられます。タグの言語を決めるときなどに使います。
+  応答には文字列の JSON 配列が入っている必要があります。既定では、記事の言語でタグを付けます。
+
+タグが返るたびにファイルに書くので、中断しても、もう一度 `tag` を実行すれば残りから続けます。
 
 ### マイグレーションノート
 
