@@ -115,6 +115,24 @@ and returns:
 {"markdown": "# Article title\n..."}
 ```
 
+The endpoint may also report whether it could tag the article, in the optional `metadata.tags`:
+
+```json
+{
+  "markdown": "# Article title\n...",
+  "metadata": {"tags": {"status": "failed", "error": "Daily limit reached"}}
+}
+```
+
+`status` is `ok`, `empty` (no tags were generated) or `failed`; `error` is optional.
+When `status` is not `ok`, `fetch` still saves the article as `FETCHED`, but prints a warning
+and counts it at the end. Endpoints that do not return `metadata.tags` get no warnings.
+
+```text
+WARNING saved without tags https://example.com/article: failed: Daily limit reached
+Fetched 10, errors 0, without tags 1.
+```
+
 [Web2Markdown](https://github.com/maroon1st/Web2MarkDown) (Cloudflare Workers) is the reference implementation.
 Deploy it to your own Cloudflare account and set the endpoint URL below.
 Any compatible API can be used in its place.
@@ -358,6 +376,24 @@ Content-Type: application/json
 
 ```json
 {"markdown": "# 記事タイトル\n..."}
+```
+
+エンドポイントは、タグを付けられたかどうかを、任意の `metadata.tags` で返せます:
+
+```json
+{
+  "markdown": "# 記事タイトル\n...",
+  "metadata": {"tags": {"status": "failed", "error": "Daily limit reached"}}
+}
+```
+
+`status` は `ok`、`empty`（タグを生成できなかった）、`failed` のどれかで、`error` は任意です。
+`status` が `ok` 以外のときも、`fetch` は記事を保存して `FETCHED` にしますが、警告を出し、最後に件数を出します。
+`metadata.tags` を返さないエンドポイントでは、警告を出しません。
+
+```text
+WARNING saved without tags https://example.com/article: failed: Daily limit reached
+Fetched 10, errors 0, without tags 1.
 ```
 
 [Web2Markdown](https://github.com/maroon1st/Web2MarkDown)（Cloudflare Workers）が参照実装です。

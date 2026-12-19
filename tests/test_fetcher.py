@@ -29,7 +29,35 @@ def _error_message(monkeypatch: pytest.MonkeyPatch, response: httpx.Response) ->
 
 def test_returns_markdown(monkeypatch: pytest.MonkeyPatch) -> None:
     _respond(monkeypatch, httpx.Response(200, json={"markdown": "# Hello"}))
-    assert fetch_markdown(ARTICLE, ENDPOINT) == "# Hello"
+    result = fetch_markdown(ARTICLE, ENDPOINT)
+    assert result.markdown == "# Hello"
+    assert result.tag_status is None
+
+
+def test_returns_text_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    _respond(monkeypatch, httpx.Response(200, text="# Plain"))
+    assert fetch_markdown(ARTICLE, ENDPOINT).markdown == "# Plain"
+
+
+@pytest.mark.parametrize(
+    ("metadata", "status", "error"),
+    [
+        ({"tags": {"status": "ok"}}, "ok", None),
+        ({"tags": {"status": "empty"}}, "empty", None),
+        ({"tags": {"status": "failed", "error": "Daily\n  limit"}}, "failed", "Daily limit"),
+        ({"tags": {"error": "no status"}}, None, None),
+        ({"tags": "failed"}, None, None),
+        ({}, None, None),
+        ("not a dict", None, None),
+    ],
+)
+def test_tag_report(
+    monkeypatch: pytest.MonkeyPatch, metadata: object, status: str | None, error: str | None
+) -> None:
+    body = {"markdown": "# Hello", "metadata": metadata}
+    _respond(monkeypatch, httpx.Response(200, json=body))
+    result = fetch_markdown(ARTICLE, ENDPOINT)
+    assert (result.tag_status, result.tag_error) == (status, error)
 
 
 def test_error_message_from_json_body(monkeypatch: pytest.MonkeyPatch) -> None:

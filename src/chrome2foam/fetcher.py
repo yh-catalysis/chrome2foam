@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -35,16 +36,42 @@ def _error_reason(resp: httpx.Response) -> str:
         reason = error
     else:
         reason = resp.text
+    return _shorten(reason)
+
+
+def _shorten(reason: str) -> str:
+    """Put *reason* on one line and cut it to _MAX_REASON_CHARS."""
     reason = " ".join(reason.split())
     if len(reason) > _MAX_REASON_CHARS:
         reason = reason[:_MAX_REASON_CHARS] + "..."
     return reason
 
 
+@dataclass
+class FetchResult:
+    """What the endpoint returned for one article."""
+
+    markdown: str
+    # metadata.tags.status from the endpoint ("ok", "empty", "failed"), or None
+    # when the endpoint does not report on tags.
+    tag_status: str | None = None
+    tag_error: str | None = None
+
+
+def _tag_report(body: object) -> tuple[str | None, str | None]:
+    """Return (status, error) from ``metadata.tags`` in the response body."""
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    tags = metadata.get("tags") if isinstance(metadata, dict) else None
+    if not isinstance(tags, dict) or not isinstance(tags.get("status"), str):
+        return None, None
+    error = tags.get("error")
+    return tags["status"], _shorten(error) if isinstance(error, str) else None
+
+
 def fetch_markdown(
     article: Article, endpoint: str, secret: str | None = None, timeout: float = 30.0
-) -> str:
-    """POST *article.url* to the Cloudflare Workers *endpoint* and return Markdown text."""
+) -> FetchResult:
+    """POST *article.url* to the Cloudflare Workers *endpoint* and return its Markdown."""
     headers: dict[str, str] = {}
     if secret:
         headers["Authorization"] = f"Bearer {secret}"
@@ -59,9 +86,12 @@ def fetch_markdown(
         reason = _error_reason(resp)
         raise FetchError(f"{status}: {reason}" if reason else status)
     try:
-        return resp.json()["markdown"]
-    except (ValueError, KeyError):
-        return resp.text
+        body = resp.json()
+        markdown = body["markdown"]
+    except (ValueError, KeyError, TypeError):
+        return FetchResult(resp.text)
+    tag_status, tag_error = _tag_report(body)
+    return FetchResult(markdown, tag_status, tag_error)
 
 
 def local_date(utc: datetime) -> date:
