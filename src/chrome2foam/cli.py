@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import httpx
 import typer
 from dotenv import load_dotenv
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -18,6 +20,15 @@ from chrome2foam.filter_config import ensure_config, ensure_example, load_rules,
 from chrome2foam.frontmatter import split_frontmatter
 from chrome2foam.migrate import UnreadableFrontmatterError, migrate_text
 from chrome2foam.models import Article
+from chrome2foam.tagger import (
+    TagError,
+    TaggerConfig,
+    Target,
+    has_tags,
+    read_target,
+    tag_with_retries,
+    write_tags,
+)
 
 app = typer.Typer(help="chrome2foam - Sync Chrome bookmarks to Markdown inbox.")
 
@@ -33,6 +44,16 @@ CHROME2FOAM_ENDPOINT=
 
 # Bearer token set via: npx wrangler secret put AUTH_TOKEN
 CHROME2FOAM_SECRET=
+
+# OpenAI-compatible Chat Completions API for the `tag` command.
+# Local LLM examples: http://localhost:11434/v1 (Ollama), http://localhost:1234/v1 (LM Studio)
+CHROME2FOAM_TAG_BASE_URL=
+# A model your API offers. There is no default: list them with `curl <base-url>/models`.
+CHROME2FOAM_TAG_MODEL=
+# Leave empty for a local LLM that needs no key.
+CHROME2FOAM_TAG_API_KEY=
+# Optional, e.g. "none" or "low" to turn down a reasoning model. Not sent when empty.
+CHROME2FOAM_TAG_REASONING_EFFORT=
 """
 
 
@@ -438,5 +459,143 @@ def migrate(
 
     verb = "Would update" if dry_run else "Updated"
     typer.echo(f"{verb} {updated} files ({unchanged} unchanged, {unreadable} skipped).")
+    if dry_run:
+        typer.echo("(dry-run: no files written)")
+
+
+def _tag_config(
+    base_url: str | None,
+    model: str | None,
+    api_key: str | None,
+    reasoning_effort: str | None,
+    prompt_file: Path | None,
+) -> TaggerConfig:
+    """Resolve the tag options from arguments and .env, or exit with what is missing."""
+    load_dotenv(dotenv_path=Path(".env"))
+    base_url = base_url or os.getenv("CHROME2FOAM_TAG_BASE_URL")
+    model = model or os.getenv("CHROME2FOAM_TAG_MODEL")
+    if not base_url:
+        typer.echo(
+            "Error: the API base URL is required. Set CHROME2FOAM_TAG_BASE_URL in .env"
+            " or use --base-url, e.g. http://localhost:11434/v1 for Ollama.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    if not model:
+        typer.echo(
+            "Error: the model is required and has no default, because the models on offer"
+            " differ by API. Set CHROME2FOAM_TAG_MODEL in .env or use --model."
+            f" To list the models: curl {base_url.rstrip('/')}/models",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    config = TaggerConfig(
+        base_url=base_url,
+        model=model,
+        api_key=api_key or os.getenv("CHROME2FOAM_TAG_API_KEY") or None,
+        reasoning_effort=reasoning_effort or os.getenv("CHROME2FOAM_TAG_REASONING_EFFORT") or None,
+    )
+    if prompt_file is not None:
+        config.prompt = prompt_file.read_text(encoding="utf-8")
+    return config
+
+
+def _tag_targets(inbox: Path, force: bool, limit: int | None) -> tuple[list[Target], int, int]:
+    """Return (files to tag, files skipped as already tagged, files skipped for a reason)."""
+    targets: list[Target] = []
+    tagged = 0
+    skipped = 0
+    for md_file in sorted(inbox.rglob("*.md")):
+        target = read_target(md_file)
+        if target is None:
+            continue
+        if isinstance(target, str):
+            typer.echo(f"SKIP {md_file}: {target}", err=True)
+            skipped += 1
+        elif has_tags(target.frontmatter) and not force:
+            tagged += 1
+        elif limit is None or len(targets) < limit:
+            targets.append(target)
+    return targets, tagged, skipped
+
+
+@app.command()
+def tag(
+    inbox: Path = typer.Option(
+        "./inbox", "--inbox", "-i", help="Inbox directory with saved Markdown files."
+    ),
+    base_url: str | None = typer.Option(
+        None,
+        "--base-url",
+        help="OpenAI-compatible API base URL. Overrides CHROME2FOAM_TAG_BASE_URL in .env.",
+    ),
+    model: str | None = typer.Option(
+        None, "--model", "-m", help="Model name. Overrides CHROME2FOAM_TAG_MODEL in .env."
+    ),
+    api_key: str | None = typer.Option(
+        None, "--api-key", help="API key. Overrides CHROME2FOAM_TAG_API_KEY in .env."
+    ),
+    reasoning_effort: str | None = typer.Option(
+        None,
+        "--reasoning-effort",
+        help="Sent as reasoning_effort only when set. Overrides"
+        " CHROME2FOAM_TAG_REASONING_EFFORT in .env.",
+    ),
+    prompt_file: Path | None = typer.Option(
+        None, "--prompt-file", help="File with the system prompt to use instead of the default."
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", "-n", help="Ask for tags and show them without writing files."
+    ),
+    force: bool = typer.Option(False, "--force", help="Tag articles that already have tags."),
+    concurrency: int = typer.Option(1, "--concurrency", "-c", min=1, help="Requests at a time."),
+    retries: int = typer.Option(
+        2, "--retries", min=0, help="Retries for timeouts, 429, 5xx and unreadable replies."
+    ),
+    max_chars: int = typer.Option(
+        2000, "--max-chars", min=0, help="Characters from the start of the body to send."
+    ),
+    limit: int | None = typer.Option(
+        None, "--limit", min=1, help="Tag at most this many articles."
+    ),
+) -> None:
+    """Add tags to saved articles that have none, with an OpenAI-compatible API.
+
+    Sends the title, category, description and the start of the body, never the
+    whole body.  Each file is written as soon as its tags arrive, so after an
+    interruption, running the command again goes on with the rest.
+    """
+    if not inbox.is_dir():
+        typer.echo(f"Inbox directory not found: {inbox}", err=True)
+        raise typer.Exit(code=1)
+    config = _tag_config(base_url, model, api_key, reasoning_effort, prompt_file)
+    config.retries = retries
+    config.max_chars = max_chars
+
+    targets, already, skipped = _tag_targets(inbox, force, limit)
+    done = 0
+    errors = 0
+    with httpx.Client() as client, ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = {pool.submit(tag_with_retries, client, t, config): t for t in targets}
+        try:
+            for future in as_completed(futures):
+                target = futures[future]
+                try:
+                    tags = future.result()
+                except TagError as exc:
+                    typer.echo(f"ERROR {target.path}: {exc}", err=True)
+                    errors += 1
+                    continue
+                if not dry_run:
+                    write_tags(target, tags)
+                typer.echo(f"{target.path}: {', '.join(tags)}")
+                done += 1
+        except KeyboardInterrupt:
+            for future in futures:
+                future.cancel()
+            raise
+
+    verb = "Would tag" if dry_run else "Tagged"
+    typer.echo(f"{verb} {done}, errors {errors} ({already} already tagged, {skipped} skipped).")
     if dry_run:
         typer.echo("(dry-run: no files written)")
