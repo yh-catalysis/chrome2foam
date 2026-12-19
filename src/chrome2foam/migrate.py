@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+import yaml
+
 from chrome2foam.frontmatter import (
     dump_frontmatter,
     is_yaml,
@@ -33,20 +35,35 @@ class Migration:
 
 
 def _parse_legacy(raw: str) -> dict[str, Any] | None:
-    """Parse the block older versions wrote, which may not be valid YAML."""
+    """Parse the block older versions wrote, which may not be valid YAML.
+
+    The four lines older versions wrote are read with a pattern.  Other tools may
+    have added keys such as ``tags`` to the block since; the remaining lines are
+    read as YAML and their keys added after the four.  Returns None when the
+    remaining lines are not a YAML mapping either.
+    """
     data: dict[str, Any] = {}
+    others: list[str] = []
     # Split on "\n" only: a title may contain U+2028, which str.splitlines() splits on.
     for line in raw.split("\n"):
-        if not line.strip():
-            continue
         m = _LEGACY_LINE.match(line.rstrip())
         if not m:
-            return None
-        if m.group(1):
+            others.append(line)
+        elif m.group(1):
             data[m.group(1)] = m.group(2)
         else:
             data["date"] = date.fromisoformat(m.group(4))
-    return data if "source" in data else None
+    if "source" not in data:
+        return None
+    try:
+        extra = yaml.safe_load("\n".join(others))
+    except yaml.YAMLError:
+        return None
+    if extra is None:
+        return data
+    if not isinstance(extra, dict):
+        return None
+    return {**data, **{k: v for k, v in extra.items() if k not in data}}
 
 
 def _insert_after(data: dict[str, Any], after: str, key: str, value: Any) -> dict[str, Any]:

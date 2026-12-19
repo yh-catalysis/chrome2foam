@@ -109,6 +109,35 @@ def test_legacy_block_with_quotes_in_title() -> None:
     assert result.changes == ["rewrote the legacy front matter as YAML"]
 
 
+LEGACY_WITH_TAGS = (
+    f'---\ntitle: "The "quoted" title"\nsource: "{SOURCE}"\ndate: 2026-01-01\n'
+    'category: "Bar"\ntags:\n  - tag1\n  - tag2\n---\n\n'
+)
+
+
+def test_legacy_block_with_added_keys() -> None:
+    text = LEGACY_WITH_TAGS + "---\ndescription: About\n---\n\n# Hello\n"
+    result = migrate_text(text, BOOKMARKED)
+    frontmatter, body = split_frontmatter(result.text)
+    assert frontmatter == {
+        "title": 'The "quoted" title',
+        "source": SOURCE,
+        "date": date(2026, 1, 1),
+        "bookmarked": date(2025, 4, 1),
+        "category": "Bar",
+        "tags": ["tag1", "tag2"],
+        "description": "About",
+    }
+    assert body == "\n# Hello\n"
+    assert migrate_text(result.text, BOOKMARKED).changes == []
+
+
+def test_legacy_block_with_unreadable_added_keys() -> None:
+    text = f'---\ntitle: "A "B""\nsource: "{SOURCE}"\nnote: [unclosed\n---\n'
+    with pytest.raises(UnreadableFrontmatterError):
+        migrate_text(text, {})
+
+
 def test_unreadable_block() -> None:
     with pytest.raises(UnreadableFrontmatterError):
         migrate_text("---\ntitle: [unclosed\nother: x\n---\n", {})
