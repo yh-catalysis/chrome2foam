@@ -128,7 +128,7 @@ def test_fetch_warns_about_untagged_articles(
     )
     _run("sync", "--bookmarks", "Bookmarks")
 
-    result = CliRunner().invoke(app, ["fetch", "--endpoint", worker_url])
+    result = CliRunner().invoke(app, ["fetch", "--endpoint", worker_url, "--interval", "0"])
     assert result.exit_code == 0, result.output
     assert "Fetched 3, errors 0, without tags 2." in result.stdout
     assert result.stderr.splitlines() == [
