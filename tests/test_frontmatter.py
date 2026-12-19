@@ -164,6 +164,16 @@ def test_line_separator_in_values(tmp_path: Path) -> None:
     assert body == "\n# Hello\n"
 
 
+def test_line_endings_are_kept(tmp_path: Path) -> None:
+    # On Windows, Path.write_text() would write "\r\n" for "\n" and "\r\r\n" for "\r\n".
+    markdown = "---\ndescription: x\n---\n\n# Hello\r\n\r\nLF line\nCRLF line\r\n"
+    path = save_markdown(ARTICLE, markdown, tmp_path)
+    data = path.read_bytes()
+    assert data.endswith(b"---\n\n# Hello\r\n\r\nLF line\nCRLF line\r\n")
+    frontmatter_bytes = data[: data.index(b"\n---\n") + 5]
+    assert b"\r" not in frontmatter_bytes
+
+
 def test_dumped_yaml_round_trips() -> None:
     frontmatter, _ = split_frontmatter("---\ntitle: 'a: b'\nn: 1\n---\n")
     assert frontmatter == {"title": "a: b", "n": 1}

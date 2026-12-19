@@ -14,6 +14,7 @@ from chrome2foam.frontmatter import (
     dump_frontmatter,
     merge_frontmatter,
     split_endpoint_frontmatter,
+    write_markdown,
 )
 from chrome2foam.models import Article
 
@@ -181,5 +182,7 @@ def save_markdown(
 
     content = dump_frontmatter(frontmatter) + body
     dest = dest_dir / filename
-    dest.write_text(content, encoding="utf-8")
+    # Path.write_text() would turn "\n" into "\r\n" on Windows, and so a CRLF in
+    # the endpoint's Markdown into "\r\r\n".  Write the text as it is on every OS.
+    write_markdown(dest, content)
     return dest
