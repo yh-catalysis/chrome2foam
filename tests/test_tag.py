@@ -205,3 +205,19 @@ def test_parse_tags(reply: str, tags: list[str]) -> None:
 def test_parse_tags_fails(reply: str) -> None:
     with pytest.raises(TemporaryTagError):
         parse_tags(reply)
+
+
+def test_keeps_crlf_in_body(inbox: Path, api_url: str) -> None:
+    body = '# A\r\n\r\n```json\r\n{"a": 1}\r\n```\r\n'
+    path = inbox / "untagged.md"
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write("---\r\ntitle: CRLF\r\nsource: https://example.com/a\r\n---\r\n\r\n" + body)
+
+    code, out, err = _tag("--base-url", api_url, "--model", "m")
+    assert code == 0, out + err
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    assert text.endswith("---\n\n" + body)
+    frontmatter, _ = split_frontmatter(text)
+    assert frontmatter is not None
+    assert frontmatter["tags"] == ["Python", "unit-test", "python"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -10,6 +11,21 @@ import yaml
 _DELIMITERS = ("---", "...")
 _KEY_LINE = re.compile(r"^([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 _ITEM_LINE = re.compile(r"^\s*-\s+(.*)$")
+
+
+def read_markdown(path: Path) -> str:
+    """Read *path* without turning CRLF into LF.
+
+    ``Path.read_text()`` takes ``newline`` only from Python 3.13, so ``open()`` is used.
+    """
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write_markdown(path: Path, text: str) -> None:
+    """Write *text* to *path* as it is, without translating line endings."""
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
 
 
 def split_block(text: str) -> tuple[str, str] | None:

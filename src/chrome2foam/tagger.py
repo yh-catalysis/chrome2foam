@@ -11,7 +11,13 @@ from typing import Any
 
 import httpx
 
-from chrome2foam.frontmatter import dump_frontmatter, split_endpoint_frontmatter, split_frontmatter
+from chrome2foam.frontmatter import (
+    dump_frontmatter,
+    read_markdown,
+    split_endpoint_frontmatter,
+    split_frontmatter,
+    write_markdown,
+)
 
 DEFAULT_PROMPT = """\
 You add tags to an article for a personal knowledge base.
@@ -62,7 +68,7 @@ def has_tags(frontmatter: dict[str, Any]) -> bool:
 
 def read_target(path: Path) -> Target | None | str:
     """Read *path*: a Target, None without front matter, or a reason to skip it."""
-    frontmatter, rest = split_frontmatter(path.read_text(encoding="utf-8"))
+    frontmatter, rest = split_frontmatter(read_markdown(path))
     if frontmatter is None:
         return None
     body = rest.lstrip("\r\n")
@@ -165,4 +171,4 @@ def write_tags(target: Target, tags: list[str]) -> None:
     """Write *tags* into the first front matter block of the file."""
     frontmatter = dict(target.frontmatter)
     frontmatter["tags"] = tags
-    target.path.write_text(dump_frontmatter(frontmatter) + target.body, encoding="utf-8")
+    write_markdown(target.path, dump_frontmatter(frontmatter) + target.body)

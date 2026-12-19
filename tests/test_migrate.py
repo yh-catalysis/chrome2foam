@@ -148,3 +148,21 @@ def test_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert migrated.count("---") == 2
     assert "\nbookmarked: 2025-04-01\n" in migrated
     assert (inbox / "plain.md").read_text(encoding="utf-8") == "# No front matter\n"
+
+
+def test_cli_keeps_crlf_in_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    inbox = Path("inbox")
+    inbox.mkdir()
+    body = '# Hello\r\n\r\n```json\r\n{"a": 1}\r\n```\r\nlast line\n'
+    path = inbox / "crlf.md"
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(f"---\ntitle: A\nsource: {SOURCE}\n---\n\n---\ndescription: x\n---\n\n{body}")
+
+    result = CliRunner().invoke(app, ["migrate"])
+    assert result.exit_code == 0, result.output
+    assert "Updated 1 files" in result.output
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    assert text.endswith("\n" + body)
+    assert text.count("\r\n") == body.count("\r\n")
