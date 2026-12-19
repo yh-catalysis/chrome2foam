@@ -138,6 +138,7 @@ def sync(
                     url=row["url"],
                     title=row["title"],
                     folder_path=row["folder_path"],
+                    bookmarked_at=row["bookmarked_at"],
                     status="PENDING",
                 )
                 .on_conflict_do_update(
@@ -145,6 +146,7 @@ def sync(
                     set_={
                         "title": row["title"],
                         "folder_path": row["folder_path"],
+                        "bookmarked_at": row["bookmarked_at"],
                         # status and added_at are preserved as-is
                     },
                 )
