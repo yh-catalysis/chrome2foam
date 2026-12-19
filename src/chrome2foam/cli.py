@@ -25,7 +25,7 @@ from chrome2foam.database import get_session, init_db
 from chrome2foam.extractor import parse_bookmarks
 from chrome2foam.fetcher import FetchResult, fetch_markdown, local_date, save_markdown
 from chrome2foam.filter_config import ensure_config, ensure_example, load_rules, should_keep
-from chrome2foam.frontmatter import split_frontmatter
+from chrome2foam.frontmatter import read_markdown, split_frontmatter, write_markdown
 from chrome2foam.migrate import UnreadableFrontmatterError, migrate_text
 from chrome2foam.models import Article
 from chrome2foam.scheduler import DomainScheduler, domain_of
@@ -507,7 +507,7 @@ def migrate(
     unchanged = 0
     unreadable = 0
     for md_file in sorted(inbox.rglob("*.md")):
-        text = md_file.read_text(encoding="utf-8")
+        text = read_markdown(md_file)
         try:
             result = migrate_text(text, bookmarked)
         except UnreadableFrontmatterError:
@@ -519,7 +519,7 @@ def migrate(
             continue
         typer.echo(f"{md_file}: {'; '.join(result.changes)}")
         if not dry_run:
-            md_file.write_text(result.text, encoding="utf-8")
+            write_markdown(md_file, result.text)
         updated += 1
 
     verb = "Would update" if dry_run else "Updated"
