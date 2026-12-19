@@ -5,9 +5,15 @@ from __future__ import annotations
 import re
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import httpx
 
+from chrome2foam.frontmatter import (
+    dump_frontmatter,
+    merge_frontmatter,
+    split_endpoint_frontmatter,
+)
 from chrome2foam.models import Article
 
 _MAX_REASON_CHARS = 200
@@ -58,17 +64,14 @@ def fetch_markdown(
         return resp.text
 
 
-def build_frontmatter(article: Article) -> str:
-    """Return a YAML front-matter block for *article*."""
-    today = date.today().isoformat()
-    return (
-        "---\n"
-        f'title: "{article.title}"\n'
-        f'source: "{article.url}"\n'
-        f"date: {today}\n"
-        f'category: "{article.folder_path}"\n'
-        "---\n\n"
-    )
+def build_frontmatter(article: Article) -> dict[str, Any]:
+    """Return the front matter chrome2foam writes for *article*."""
+    return {
+        "title": article.title,
+        "source": article.url,
+        "date": date.today(),
+        "category": article.folder_path,
+    }
 
 
 def sanitize_filename(name: str, max_bytes: int = 180) -> str:
@@ -123,7 +126,14 @@ def save_markdown(
     safe_title = sanitize_filename(article.title)
     filename = f"{today}-{safe_title}.md"
 
-    content = build_frontmatter(article) + markdown_body
+    frontmatter = build_frontmatter(article)
+    endpoint_frontmatter, body = split_endpoint_frontmatter(markdown_body)
+    if endpoint_frontmatter is not None:
+        # Foam reads only the first block, so the endpoint's keys must join ours.
+        frontmatter = merge_frontmatter(frontmatter, endpoint_frontmatter)
+        body = body.lstrip("\r\n")
+
+    content = dump_frontmatter(frontmatter) + body
     dest = dest_dir / filename
     dest.write_text(content, encoding="utf-8")
     return dest

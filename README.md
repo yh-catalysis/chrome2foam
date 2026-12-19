@@ -136,6 +136,31 @@ Each article is committed to the DB immediately, so a Ctrl+C interruption does n
 Re-run `sync` after any interruption to recover `FETCHED` status from inbox files,
 then `fetch` again to continue with the remaining `PENDING` items.
 
+Each saved file starts with a single front matter block:
+
+```markdown
+---
+title: Bookmark name
+source: https://example.com/article
+date: 2026-01-01
+category: Bookmarks Bar/Tech
+description: ...
+page_title: Article title - Site name
+tags:
+- tag1
+- tag2
+---
+
+# Article title
+```
+
+`title`, `source`, `date` (the day the article was fetched) and `category` (the bookmark folder) come from chrome2foam.
+If the returned Markdown starts with its own front matter, its keys are moved into this block,
+because Foam reads only the block at the very start of the file.
+When a key appears in both, chrome2foam's value is kept; a different `title` from the endpoint is kept as `page_title`.
+An empty `tags: []` is kept as returned, so you can tell articles the endpoint could not tag
+from endpoints that return no tags at all.
+
 When the endpoint answers with a non-2xx status, `fetch` prints the status and the reason from the body.
 The endpoint may return the reason as JSON in one of these forms; any other body is shown as text, cut to 200 characters:
 
@@ -331,6 +356,31 @@ chrome2foam fetch --endpoint https://... --secret your_token
 `PENDING` のURLをCloudflare Workers APIに送信し、YAMLフロントマター付きMarkdownを
 `./inbox` に保存します。1件ごとにDBへ書き込むため、Ctrl+Cで中断しても途中結果は保持されます。
 中断後は `sync` -> `fetch` で続きから再開できます。
+
+保存するファイルは、1つのフロントマターで始まります:
+
+```markdown
+---
+title: ブックマークの名前
+source: https://example.com/article
+date: 2026-01-01
+category: Bookmarks Bar/Tech
+description: ...
+page_title: 記事のタイトル - サイト名
+tags:
+- タグ1
+- タグ2
+---
+
+# 記事のタイトル
+```
+
+`title`、`source`、`date`（記事を取得した日）、`category`（ブックマークのフォルダ）は chrome2foam が書きます。
+返ってきた Markdown が自身のフロントマターで始まるときは、そのキーをこのブロックに移します。
+Foam はファイルの先頭のブロックだけをフロントマターとして読むためです。
+同じキーがあるときは chrome2foam の値を残し、エンドポイントの `title` が違えば `page_title` として残します。
+空の `tags: []` は返ってきたとおりに残すので、エンドポイントがタグを付けられなかった記事と、
+タグを返さないエンドポイントとを見分けられます。
 
 エンドポイントが2xx以外を返したときは、ステータスと、本文に書かれた理由を表示します。
 理由は次のどちらかのJSONで返せます。それ以外の本文は、先頭200文字をそのまま表示します:

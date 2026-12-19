@@ -15,6 +15,7 @@ from chrome2foam.database import get_session, init_db
 from chrome2foam.extractor import parse_bookmarks
 from chrome2foam.fetcher import fetch_markdown, save_markdown
 from chrome2foam.filter_config import ensure_config, ensure_example, load_rules, should_keep
+from chrome2foam.frontmatter import split_frontmatter
 from chrome2foam.models import Article
 
 app = typer.Typer(help="chrome2foam - Sync Chrome bookmarks to Markdown inbox.")
@@ -58,6 +59,21 @@ def _ensure_env_in_gitignore() -> bool:
     return True
 
 
+_SOURCE_LINE = re.compile(r'^source:\s*"([^"]+)"', re.MULTILINE)
+
+
+def _source_url(text: str) -> str | None:
+    """Return the ``source`` of a saved Markdown file, or None."""
+    frontmatter, _ = split_frontmatter(text)
+    if frontmatter is not None:
+        source = frontmatter.get("source")
+        return source if isinstance(source, str) else None
+    # Files saved before the front matter was written as YAML may not parse,
+    # e.g. when the title contains a double quote.
+    m = _SOURCE_LINE.search(text)
+    return m.group(1) if m else None
+
+
 def _recover_from_inbox(engine, inbox: Path) -> int:
     """Scan inbox for saved Markdown files and mark matching DB articles as FETCHED."""
     recovered = 0
@@ -67,10 +83,9 @@ def _recover_from_inbox(engine, inbox: Path) -> int:
                 text = md_file.read_text(encoding="utf-8")
             except OSError:
                 continue
-            m = re.search(r'^source:\s*"([^"]+)"', text, re.MULTILINE)
-            if not m:
+            source_url = _source_url(text)
+            if source_url is None:
                 continue
-            source_url = m.group(1)
             article = session.query(Article).filter(Article.url == source_url).first()
             if article and article.status != "FETCHED":
                 article.status = "FETCHED"
