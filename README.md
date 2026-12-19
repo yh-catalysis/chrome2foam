@@ -49,9 +49,22 @@ Reads Chrome's `Bookmarks` JSON and UPSERTs entries into the local SQLite databa
 - **Existing** bookmarks have their `title`, `folder_path` and `bookmarked_at` updated to match Chrome.
 - `bookmarked_at` is the time the bookmark was added in Chrome (`date_added` in the JSON).
   A DB created by an older version gets this column on the next run.
-- Bookmarks **deleted from Chrome** are removed from the DB (inbox Markdown files are intentionally kept).
+- Bookmarks **deleted from Chrome** are removed from the DB, except `FETCHED` ones:
+  a saved article stays a record of the page as it was fetched, even after the page changes or disappears.
+  Their row is kept with `removed_at`, the time `sync` first found the bookmark gone.
+  If the same URL is bookmarked again, `removed_at` is cleared and the row stays `FETCHED`.
+  Inbox Markdown files are never deleted.
 - The `inbox` directory is scanned to restore `FETCHED` status for already-saved files,
   recovering gracefully from interrupted fetch runs.
+  A saved file whose URL has no row gets one again, as `FETCHED`, from its front matter
+  (`source`, `title`, `category`, `bookmarked`), with `removed_at` set. Files without `source` are skipped.
+
+The last line shows how many rows were removed and how many `FETCHED` rows are kept for bookmarks
+no longer in Chrome:
+
+```text
+Processed 1200 bookmarks (3 removed from DB, 15 fetched kept).
+```
 
 `--bookmarks` is optional; the path is auto-detected for Windows, macOS, Linux, and WSL2.
 
@@ -82,6 +95,14 @@ Evaluates **both `PENDING` and `ERROR` articles**:
 
 After running `filter`, no `ERROR` rows should remain.
 
+`GONE` articles (the page answered 404 or 410) are not evaluated, so `fetch` does not try them again.
+Some sites answer 404 only to automated requests; to try such articles again, `--retry-gone` turns
+every `GONE` article into `ERROR` first, which is then evaluated as above.
+
+```bash
+chrome2foam filter --retry-gone
+```
+
 Rule sections (first match wins):
 
 | Section | Matched against | Outcome |
@@ -93,7 +114,7 @@ Rule sections (first match wins):
 
 No match -> bookmark is kept. Order is configurable via `evaluation_order` in `[settings]`.
 
-Options: `--verbose` / `-v` (print rule details per bookmark), `--dry-run` / `-n` (preview without writing), `--config` / `-c` (custom INI path).
+Options: `--verbose` / `-v` (print rule details per bookmark), `--dry-run` / `-n` (preview without writing), `--config` / `-c` (custom INI path), `--retry-gone` (try `GONE` articles again).
 
 Summary output shows before/after counts for `PENDING` and `IGNORED`, with `(no change)` when unchanged.
 `ERROR` breakdowns are shown only when ERROR articles exist.
@@ -151,7 +172,7 @@ chrome2foam fetch --endpoint https://... --secret your_token
 ```
 
 Sends each `PENDING` URL to the Cloudflare Workers endpoint, saves the returned Markdown
-with YAML front-matter to `./inbox`, and marks the status as `FETCHED` or `ERROR`.
+with YAML front-matter to `./inbox`, and marks the status as `FETCHED`, `ERROR` or `GONE`.
 Each article is committed to the DB immediately, so a Ctrl+C interruption does not lose progress.
 
 Articles from different domains are fetched in parallel (`--concurrency`, 4 by default).
@@ -211,7 +232,15 @@ The endpoint may return the reason as JSON in one of these forms; any other body
 ERROR fetching https://example.com/article: HTTP 502 Bad Gateway: Failed to fetch https://example.com/article: HTTP 403 Forbidden
 ```
 
-The reason tells you how to handle the article: a bot check on the source site (403) or a removed page (404)
+When the reason has the form `Failed to fetch <url>: HTTP <status> ...` and the status is 404 or 410,
+the page is gone: the article is marked `GONE` instead of `ERROR` and is not fetched again
+(see `filter --retry-gone`). The summary counts them separately:
+
+```text
+Fetched 10, errors 1, gone 2.
+```
+
+For the other errors, the reason tells you how to handle the article: a bot check on the source site (403)
 will fail again, so ignore it with `[url_exclude]` in `filter.ini`; maintenance (503) may pass later,
 so run `filter` and `fetch` again.
 
@@ -223,16 +252,19 @@ chrome2foam folders --status PENDING
 ```
 
 Lists all unique `folder_path` values in the DB.
-Use `--status` to filter by `PENDING`, `IGNORED`, `FETCHED`, `ERROR`, or `ALL`.
+Use `--status` to filter by `PENDING`, `IGNORED`, `FETCHED`, `ERROR`, `GONE`, or `ALL`.
 
 #### 5. `errors` - List error articles
 
 ```bash
 chrome2foam errors
+chrome2foam errors --gone
 ```
 
 Lists all `ERROR` articles sorted by folder path (tab-separated: `folder_path<TAB>url`).
 Run `filter` to triage errors into `IGNORED` or `PENDING`.
+`--gone` lists the `GONE` articles instead. Like other rows that are not `FETCHED`, a `GONE` row is
+removed from the DB when its bookmark is deleted from Chrome; keep the bookmark to keep the record of the dead link.
 
 #### 6. `migrate` - Update saved files
 
@@ -371,9 +403,21 @@ ChromeのBookmarks JSONを読み込み、SQLiteにUPSERT:
 - **既存**ブックマークは `title`、`folder_path`、`bookmarked_at` を最新値に更新。
 - `bookmarked_at` は Chrome にブックマークを追加した日時（JSON の `date_added`）。
   古い版で作った DB には、次の実行時にこの列を足す。
-- Chromeから**削除**されたブックマークはDBからも除去（inboxのMarkdownは保持）。
+- Chromeから**削除**されたブックマークはDBからも除去。ただし `FETCHED` の行は残す。
+  保存した記事は、元のページが書き換わったり消えたりした後も、取得した時点の写しとして使えるため。
+  残した行には、`sync` が Chrome から消えたのを最初に見つけた日時を `removed_at` に入れる。
+  同じURLを登録し直すと `removed_at` を空に戻し、状態は `FETCHED` のまま。
+  inboxのMarkdownは消さない。
 - inboxディレクトリをスキャンし、保存済みMarkdownに対応する記事を `FETCHED` に復元
   （中断したfetchを続きから再開できる）。
+  DBに行がないファイルは、front matter（`source`、`title`、`category`、`bookmarked`）から
+  `FETCHED` の行を作り直し、`removed_at` を入れる。`source` がないファイルは飛ばす。
+
+最後の行には、消した行の数と、Chromeにはもうないブックマークのうち残している `FETCHED` の行の数を出します:
+
+```text
+Processed 1200 bookmarks (3 removed from DB, 15 fetched kept).
+```
 
 `--bookmarks` を省略するとWindows・macOS・Linux・WSL2のパスを自動検出。
 
@@ -403,6 +447,14 @@ Pythonの正規表現でルールを定義してください。`filter.ini` は 
 
 `filter` 実行後、`ERROR` 行は残らないはずです。
 
+`GONE`（ページが404か410を返した）の記事は評価しないので、`fetch` は取り直しません。
+自動のアクセスにだけ404を返すサイトもあるので、取り直したいときは `--retry-gone` を付けます。
+`GONE` の記事をすべて `ERROR` に戻してから、上の表のとおり評価します。
+
+```bash
+chrome2foam filter --retry-gone
+```
+
 ルールセクション（最初にマッチしたルールが優先）:
 
 | セクション | マッチ対象 | 結果 |
@@ -414,7 +466,7 @@ Pythonの正規表現でルールを定義してください。`filter.ini` は 
 
 マッチなし -> デフォルトでKeep。`[settings]` の `evaluation_order` で評価順を変更可能。
 
-オプション: `--verbose` / `-v`（ルール詳細を表示）、`--dry-run` / `-n`（書き込みなし）、`--config` / `-c`（INIファイル指定）。
+オプション: `--verbose` / `-v`（ルール詳細を表示）、`--dry-run` / `-n`（書き込みなし）、`--config` / `-c`（INIファイル指定）、`--retry-gone`（`GONE` の記事を取り直す）。
 
 実行結果には `PENDING`・`IGNORED` の変更前後の件数が表示されます（変化なしの場合は `(no change)` を付記）。
 `ERROR` の内訳は ERROR 件数が存在する場合のみ表示されます。
@@ -472,7 +524,7 @@ chrome2foam fetch --endpoint https://... --secret your_token
 ```
 
 `PENDING` のURLをCloudflare Workers APIに送信し、YAMLフロントマター付きMarkdownを
-`./inbox` に保存します。1件ごとにDBへ書き込むため、Ctrl+Cで中断しても途中結果は保持されます。
+`./inbox` に保存し、状態を `FETCHED`・`ERROR`・`GONE` のどれかにします。1件ごとにDBへ書き込むため、Ctrl+Cで中断しても途中結果は保持されます。
 
 ドメインが違う記事は並行して取ります（`--concurrency`、既定は4）。同じドメインへのリクエストは同時には送らず、
 そのドメインの前の応答から `--interval` 秒（既定は3）待ってから送るので、1つのサイトに短時間でリクエストが集中しません。
@@ -528,7 +580,14 @@ Foam はファイルの先頭のブロックだけをフロントマターとし
 ERROR fetching https://example.com/article: HTTP 502 Bad Gateway: Failed to fetch https://example.com/article: HTTP 403 Forbidden
 ```
 
-理由を見て扱いを決めてください。元のサイトのbot対策（403）や、消えたページ（404）は取り直しても通らないので、
+理由が `Failed to fetch <url>: HTTP <ステータス> ...` の形で、ステータスが404か410なら、ページは消えたとみなし、
+`ERROR` ではなく `GONE` にして、以後は取り直しません（`filter --retry-gone` を参照）。最後の行に件数を分けて出します:
+
+```text
+Fetched 10, errors 1, gone 2.
+```
+
+ほかのエラーは、理由を見て扱いを決めてください。元のサイトのbot対策（403）は取り直しても通らないので、
 `filter.ini` の `[url_exclude]` で除外します。メンテナンス中（503）なら、後で `filter` -> `fetch` で取り直せます。
 
 #### 4. `folders` - フォルダ一覧
@@ -539,16 +598,19 @@ chrome2foam folders --status PENDING
 ```
 
 DB内のユニークなフォルダパスを一覧表示。
-`--status PENDING | IGNORED | FETCHED | ERROR | ALL` で絞り込み可能。
+`--status PENDING | IGNORED | FETCHED | ERROR | GONE | ALL` で絞り込み可能。
 
 #### 5. `errors` - エラー一覧
 
 ```bash
 chrome2foam errors
+chrome2foam errors --gone
 ```
 
 `ERROR` ステータスの記事をフォルダパス順で一覧表示（タブ区切り: `フォルダパス<TAB>URL`）。
 `filter` を実行してERRORを `IGNORED` または `PENDING` に振り分けてください。
+`--gone` を付けると、代わりに `GONE` の記事を出します。`GONE` の行も、`FETCHED` 以外の行と同じく、
+Chromeからブックマークを消すとDBから消えます。リンク切れの記録を残したいときは、ブックマークを残してください。
 
 #### 6. `migrate` - 保存済みファイルの更新
 

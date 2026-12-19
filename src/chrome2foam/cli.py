@@ -13,7 +13,10 @@ from concurrent.futures import (
     wait,
 )
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from datetime import time as dt_time
 from pathlib import Path
+from typing import Any
 
 import httpx
 import typer
@@ -23,9 +26,15 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from chrome2foam.config import default_chrome_bookmarks_path
 from chrome2foam.database import get_session, init_db
 from chrome2foam.extractor import parse_bookmarks
-from chrome2foam.fetcher import FetchResult, fetch_markdown, local_date, save_markdown
+from chrome2foam.fetcher import (
+    FetchError,
+    FetchResult,
+    fetch_markdown,
+    local_date,
+    save_markdown,
+)
 from chrome2foam.filter_config import ensure_config, ensure_example, load_rules, should_keep
-from chrome2foam.frontmatter import read_markdown, split_frontmatter, write_markdown
+from chrome2foam.frontmatter import read_markdown, split_endpoint_frontmatter, write_markdown
 from chrome2foam.migrate import UnreadableFrontmatterError, migrate_text
 from chrome2foam.models import Article
 from chrome2foam.scheduler import DomainScheduler, domain_of
@@ -93,36 +102,104 @@ def _ensure_env_in_gitignore() -> bool:
 _SOURCE_LINE = re.compile(r'^source:\s*"([^"]+)"', re.MULTILINE)
 
 
-def _source_url(text: str) -> str | None:
-    """Return the ``source`` of a saved Markdown file, or None."""
-    frontmatter, _ = split_frontmatter(text)
-    if frontmatter is not None:
-        source = frontmatter.get("source")
-        return source if isinstance(source, str) else None
-    # Files saved before the front matter was written as YAML may not parse,
-    # e.g. when the title contains a double quote.
-    m = _SOURCE_LINE.search(text)
-    return m.group(1) if m else None
+def _saved_frontmatter(text: str) -> dict[str, Any] | None:
+    """Return the front matter of a saved Markdown file if it has a ``source``, or None."""
+    frontmatter, _ = split_endpoint_frontmatter(text)
+    if frontmatter is None:
+        # Files saved before the front matter was written as YAML may not parse,
+        # e.g. when the title contains a double quote.
+        m = _SOURCE_LINE.search(text)
+        return {"source": m.group(1)} if m else None
+    if not isinstance(frontmatter.get("source"), str):
+        return None
+    return frontmatter
 
 
-def _recover_from_inbox(engine, inbox: Path) -> int:
-    """Scan inbox for saved Markdown files and mark matching DB articles as FETCHED."""
-    recovered = 0
+def _text_value(frontmatter: dict[str, Any], key: str) -> str:
+    value = frontmatter.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _bookmarked_at(value: object) -> datetime | None:
+    """Turn the ``bookmarked`` day back into a naive UTC time that falls on that local day."""
+    if isinstance(value, str):
+        try:
+            value = date.fromisoformat(value)
+        except ValueError:
+            return None
+    if isinstance(value, datetime):
+        value = value.date()
+    if not isinstance(value, date):
+        return None
+    # Noon rather than midnight, so that a DST change cannot move it to another day.
+    local_noon = datetime.combine(value, dt_time(12)).astimezone()
+    return local_noon.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _article_from_file(frontmatter: dict[str, Any], removed_at: datetime) -> Article:
+    return Article(
+        url=frontmatter["source"],
+        title=_text_value(frontmatter, "title"),
+        folder_path=_text_value(frontmatter, "category"),
+        bookmarked_at=_bookmarked_at(frontmatter.get("bookmarked")),
+        status="FETCHED",
+        removed_at=removed_at,
+    )
+
+
+@dataclass
+class _Recovery:
+    recovered: int = 0
+    recreated: int = 0
+
+
+def _recover_from_inbox(engine, inbox: Path, now: datetime) -> _Recovery:
+    """Mark DB articles whose Markdown file is in *inbox* as FETCHED.
+
+    A file whose URL has no row gets one, made from its front matter.  Every
+    bookmark in Chrome has a row by now, so such a URL is no longer in Chrome.
+    """
+    result = _Recovery()
     with get_session(engine) as session:
         for md_file in sorted(inbox.rglob("*.md")):
             try:
                 text = md_file.read_text(encoding="utf-8")
             except OSError:
                 continue
-            source_url = _source_url(text)
-            if source_url is None:
+            frontmatter = _saved_frontmatter(text)
+            if frontmatter is None:
                 continue
-            article = session.query(Article).filter(Article.url == source_url).first()
-            if article and article.status != "FETCHED":
+            article = session.get(Article, frontmatter["source"])
+            if article is None:
+                session.add(_article_from_file(frontmatter, now))
+                result.recreated += 1
+            elif article.status != "FETCHED":
                 article.status = "FETCHED"
-                recovered += 1
+                result.recovered += 1
         session.commit()
-    return recovered
+    return result
+
+
+def _remove_missing(session, current_urls: set[str], now: datetime) -> tuple[int, int]:
+    """Delete the rows Chrome no longer has, except FETCHED ones, which are kept.
+
+    Returns (deleted, kept).  Inbox Markdown files are intentionally left on disk.
+    """
+    db_urls = {url for (url,) in session.query(Article.url).all()}
+    removed_urls = db_urls - current_urls
+    if not removed_urls:
+        return 0, 0
+    missing = Article.url.in_(removed_urls)
+    deleted = (
+        session.query(Article)
+        .filter(missing, Article.status != "FETCHED")
+        .delete(synchronize_session=False)
+    )
+    kept = session.query(Article).filter(missing, Article.status == "FETCHED").count()
+    session.query(Article).filter(
+        missing, Article.status == "FETCHED", Article.removed_at.is_(None)
+    ).update({Article.removed_at: now}, synchronize_session=False)
+    return deleted, kept
 
 
 @app.command()
@@ -160,6 +237,7 @@ def sync(
     engine = init_db(db)
     rows = list(parse_bookmarks(bookmarks))
     current_urls = {row["url"] for row in rows}
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
 
     with get_session(engine) as session:
         for row in rows:
@@ -178,33 +256,23 @@ def sync(
                         "title": row["title"],
                         "folder_path": row["folder_path"],
                         "bookmarked_at": row["bookmarked_at"],
+                        "removed_at": None,
                         # status and added_at are preserved as-is
                     },
                 )
             )
             session.execute(stmt)
-
-        # Remove DB rows whose URLs no longer exist in the bookmarks file.
-        # Inbox Markdown files are intentionally left on disk.
-        db_urls = {url for (url,) in session.query(Article.url).all()}
-        removed_urls = db_urls - current_urls
-        if removed_urls:
-            deleted = (
-                session.query(Article)
-                .filter(Article.url.in_(removed_urls))
-                .delete(synchronize_session=False)
-            )
-        else:
-            deleted = 0
-
+        deleted, kept = _remove_missing(session, current_urls, now)
         session.commit()
 
-    typer.echo(f"Processed {len(rows)} bookmarks ({deleted} removed from DB).")
+    typer.echo(f"Processed {len(rows)} bookmarks ({deleted} removed from DB, {kept} fetched kept).")
 
     if inbox.is_dir():
-        recovered = _recover_from_inbox(engine, inbox)
-        if recovered:
-            typer.echo(f"Recovered {recovered} articles from {inbox}.")
+        recovery = _recover_from_inbox(engine, inbox, now)
+        if recovery.recovered:
+            typer.echo(f"Recovered {recovery.recovered} articles from {inbox}.")
+        if recovery.recreated:
+            typer.echo(f"Recreated {recovery.recreated} rows from files in {inbox}.")
 
     if ensure_example():
         typer.echo("Created filter.ini.example  (copy to filter.ini and customize rules)")
@@ -259,6 +327,9 @@ def filter_cmd(
     dry_run: bool = typer.Option(
         False, "--dry-run", "-n", help="Show what would happen without writing to DB."
     ),
+    retry_gone: bool = typer.Option(
+        False, "--retry-gone", help="Turn GONE bookmarks back into ERROR before evaluating."
+    ),
 ) -> None:
     """Apply filter rules to PENDING and ERROR bookmarks.
 
@@ -266,6 +337,8 @@ def filter_cmd(
     ERROR bookmarks are re-evaluated: matching a keep-rule resets them to
     PENDING (so they will be retried on the next fetch); otherwise they are
     marked IGNORED.  After this command, no ERROR rows should remain.
+    GONE bookmarks (the page answered 404 or 410) are left as they are,
+    unless --retry-gone turns them into ERROR first.
     """
     if ensure_config(config):
         typer.echo(f"Created filter config: {config}  (copied from filter.ini.example)")
@@ -279,6 +352,14 @@ def filter_cmd(
 
     engine = init_db(db)
     with get_session(engine) as session:
+        gone_retried = 0
+        if retry_gone:
+            # Not committed on --dry-run: the session rolls back when it closes.
+            gone_retried = (
+                session.query(Article)
+                .filter(Article.status == "GONE")
+                .update({Article.status: "ERROR"}, synchronize_session=False)
+            )
         total = session.query(Article).count()
         old_pending = session.query(Article).filter(Article.status == "PENDING").count()
         old_ignored = session.query(Article).filter(Article.status == "IGNORED").count()
@@ -302,6 +383,8 @@ def filter_cmd(
     nc_pending = "  (no change)" if new_pending == old_pending else ""
     nc_ignored = "  (no change)" if new_ignored == old_ignored else ""
     typer.echo(f"Total:   {total:>6,}")
+    if retry_gone:
+        typer.echo(f"GONE:    {gone_retried:>6,} -> ERROR")
     typer.echo(f"PENDING: {old_pending:>6,} -> {new_pending:>6,}{nc_pending}")
     typer.echo(f"IGNORED: {old_ignored:>6,} -> {new_ignored:>6,}{nc_ignored}")
     if old_error:
@@ -316,16 +399,27 @@ def filter_cmd(
 class _FetchCounts:
     ok: int = 0
     err: int = 0
+    gone: int = 0
     untagged: int = 0
 
 
 def _save_result(
     article: Article, future: Future[FetchResult], output: Path, counts: _FetchCounts
 ) -> None:
-    """Save one fetched article, or mark it ERROR, and count the outcome."""
+    """Save one fetched article, or mark it ERROR or GONE, and count the outcome."""
     try:
         result = future.result()
         save_markdown(article, result.markdown, output)
+    except FetchError as exc:
+        if exc.gone:
+            typer.echo(f"GONE fetching {article.url}: {exc}", err=True)
+            article.status = "GONE"
+            counts.gone += 1
+        else:
+            typer.echo(f"ERROR fetching {article.url}: {exc}", err=True)
+            article.status = "ERROR"
+            counts.err += 1
+        return
     except Exception as exc:  # noqa: BLE001
         typer.echo(f"ERROR fetching {article.url}: {exc}", err=True)
         article.status = "ERROR"
@@ -431,8 +525,9 @@ def fetch(
             pool.shutdown(wait=False, cancel_futures=True)
 
     ok, err, untagged = counts.ok, counts.err, counts.untagged
+    gone = f", gone {counts.gone}" if counts.gone else ""
     without_tags = f", without tags {untagged}" if untagged else ""
-    typer.echo(f"Fetched {ok}, errors {err}{without_tags}.")
+    typer.echo(f"Fetched {ok}, errors {err}{gone}{without_tags}.")
 
 
 @app.command()
@@ -442,7 +537,7 @@ def folders(
         "ALL",
         "--status",
         "-s",
-        help="Filter by status: PENDING, IGNORED, FETCHED, ERROR, ALL.",
+        help="Filter by status: PENDING, IGNORED, FETCHED, ERROR, GONE, ALL.",
     ),
 ) -> None:
     """List unique folder paths recorded in the database."""
@@ -459,18 +554,22 @@ def folders(
 @app.command()
 def errors(
     db: Path = typer.Option("chrome2foam.db", "--db", help="SQLite database path."),
+    gone: bool = typer.Option(
+        False, "--gone", help="List GONE articles (the page answered 404 or 410) instead."
+    ),
 ) -> None:
     """List all articles with ERROR status, sorted by folder path."""
+    status = "GONE" if gone else "ERROR"
     engine = init_db(db)
     with get_session(engine) as session:
         rows = (
             session.query(Article)
-            .filter(Article.status == "ERROR")
+            .filter(Article.status == status)
             .order_by(Article.folder_path, Article.url)
             .all()
         )
     if not rows:
-        typer.echo("No ERROR articles.")
+        typer.echo(f"No {status} articles.")
         return
     for a in rows:
         typer.echo(f"{a.folder_path}\t{a.url}")
