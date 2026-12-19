@@ -23,20 +23,20 @@ def _respond(monkeypatch: pytest.MonkeyPatch, response: httpx.Response) -> None:
 def _error_message(monkeypatch: pytest.MonkeyPatch, response: httpx.Response) -> str:
     _respond(monkeypatch, response)
     with pytest.raises(FetchError) as excinfo:
-        fetch_markdown(ARTICLE, ENDPOINT)
+        fetch_markdown(ARTICLE.url, ENDPOINT)
     return str(excinfo.value)
 
 
 def test_returns_markdown(monkeypatch: pytest.MonkeyPatch) -> None:
     _respond(monkeypatch, httpx.Response(200, json={"markdown": "# Hello"}))
-    result = fetch_markdown(ARTICLE, ENDPOINT)
+    result = fetch_markdown(ARTICLE.url, ENDPOINT)
     assert result.markdown == "# Hello"
     assert result.tag_status is None
 
 
 def test_returns_text_body(monkeypatch: pytest.MonkeyPatch) -> None:
     _respond(monkeypatch, httpx.Response(200, text="# Plain"))
-    assert fetch_markdown(ARTICLE, ENDPOINT).markdown == "# Plain"
+    assert fetch_markdown(ARTICLE.url, ENDPOINT).markdown == "# Plain"
 
 
 @pytest.mark.parametrize(
@@ -56,7 +56,7 @@ def test_tag_report(
 ) -> None:
     body = {"markdown": "# Hello", "metadata": metadata}
     _respond(monkeypatch, httpx.Response(200, json=body))
-    result = fetch_markdown(ARTICLE, ENDPOINT)
+    result = fetch_markdown(ARTICLE.url, ENDPOINT)
     assert (result.tag_status, result.tag_error) == (status, error)
 
 

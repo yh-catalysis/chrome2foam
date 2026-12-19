@@ -153,6 +153,20 @@ chrome2foam fetch --endpoint https://... --secret your_token
 Sends each `PENDING` URL to the Cloudflare Workers endpoint, saves the returned Markdown
 with YAML front-matter to `./inbox`, and marks the status as `FETCHED` or `ERROR`.
 Each article is committed to the DB immediately, so a Ctrl+C interruption does not lose progress.
+
+Articles from different domains are fetched in parallel (`--concurrency`, 4 by default).
+Requests to the same domain are never sent at the same time, and each waits `--interval` seconds
+(3 by default) after the previous response from that domain, so no site gets a burst of requests.
+The domain with the most articles left goes first, so a long tail of one domain is rare.
+
+```bash
+chrome2foam fetch --concurrency 2 --interval 5
+```
+
+A higher `--concurrency` sends requests to the endpoint faster. Keep it within the endpoint's limits:
+on Cloudflare Workers AI, for example, text generation models have a per-minute request limit
+(see [Workers AI limits](https://developers.cloudflare.com/workers-ai/platform/limits/)), and the daily
+free allocation is used up sooner, not raised. Lower `--concurrency` if tagging starts to fail.
 Re-run `sync` after any interruption to recover `FETCHED` status from inbox files,
 then `fetch` again to continue with the remaining `PENDING` items.
 
@@ -459,6 +473,19 @@ chrome2foam fetch --endpoint https://... --secret your_token
 
 `PENDING` のURLをCloudflare Workers APIに送信し、YAMLフロントマター付きMarkdownを
 `./inbox` に保存します。1件ごとにDBへ書き込むため、Ctrl+Cで中断しても途中結果は保持されます。
+
+ドメインが違う記事は並行して取ります（`--concurrency`、既定は4）。同じドメインへのリクエストは同時には送らず、
+そのドメインの前の応答から `--interval` 秒（既定は3）待ってから送るので、1つのサイトに短時間でリクエストが集中しません。
+残りの件数が多いドメインから取るので、最後に1つのドメインだけが残って待ち続けることは起きにくくなります。
+
+```bash
+chrome2foam fetch --concurrency 2 --interval 5
+```
+
+`--concurrency` を上げると、エンドポイントへのリクエストも速くなります。エンドポイントの上限に収まる値にしてください。
+たとえば Cloudflare Workers AI では、テキスト生成モデルに1分あたりのリクエスト数の上限があり
+（[Workers AI の limits](https://developers.cloudflare.com/workers-ai/platform/limits/)）、1日の無料枠は増えずに早く使い切るだけです。
+タグの生成が失敗し始めたら、`--concurrency` を下げてください。
 中断後は `sync` -> `fetch` で続きから再開できます。
 
 保存するファイルは、1つのフロントマターで始まります:

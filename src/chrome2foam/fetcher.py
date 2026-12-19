@@ -69,15 +69,19 @@ def _tag_report(body: object) -> tuple[str | None, str | None]:
 
 
 def fetch_markdown(
-    article: Article, endpoint: str, secret: str | None = None, timeout: float = 30.0
+    url: str, endpoint: str, secret: str | None = None, timeout: float = 30.0
 ) -> FetchResult:
-    """POST *article.url* to the Cloudflare Workers *endpoint* and return its Markdown."""
+    """POST *url* to the Cloudflare Workers *endpoint* and return its Markdown.
+
+    Takes the URL rather than the Article, so that it can run in a worker thread
+    without touching the DB session.
+    """
     headers: dict[str, str] = {}
     if secret:
         headers["Authorization"] = f"Bearer {secret}"
     resp = httpx.post(
         endpoint,
-        json={"url": article.url},
+        json={"url": url},
         headers=headers,
         timeout=timeout,
     )

@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import time
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ThreadPoolExecutor,
+    as_completed,
+    wait,
+)
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -15,11 +23,12 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from chrome2foam.config import default_chrome_bookmarks_path
 from chrome2foam.database import get_session, init_db
 from chrome2foam.extractor import parse_bookmarks
-from chrome2foam.fetcher import fetch_markdown, local_date, save_markdown
+from chrome2foam.fetcher import FetchResult, fetch_markdown, local_date, save_markdown
 from chrome2foam.filter_config import ensure_config, ensure_example, load_rules, should_keep
 from chrome2foam.frontmatter import split_frontmatter
 from chrome2foam.migrate import UnreadableFrontmatterError, migrate_text
 from chrome2foam.models import Article
+from chrome2foam.scheduler import DomainScheduler, domain_of
 from chrome2foam.tagger import (
     TagError,
     TaggerConfig,
@@ -303,6 +312,32 @@ def filter_cmd(
         typer.echo("(dry-run: no changes written)")
 
 
+@dataclass
+class _FetchCounts:
+    ok: int = 0
+    err: int = 0
+    untagged: int = 0
+
+
+def _save_result(
+    article: Article, future: Future[FetchResult], output: Path, counts: _FetchCounts
+) -> None:
+    """Save one fetched article, or mark it ERROR, and count the outcome."""
+    try:
+        result = future.result()
+        save_markdown(article, result.markdown, output)
+    except Exception as exc:  # noqa: BLE001
+        typer.echo(f"ERROR fetching {article.url}: {exc}", err=True)
+        article.status = "ERROR"
+        counts.err += 1
+        return
+    article.status = "FETCHED"
+    counts.ok += 1
+    if result.tag_status not in (None, "ok"):
+        _warn_untagged(article.url, result.tag_status, result.tag_error)
+        counts.untagged += 1
+
+
 def _warn_untagged(url: str, status: str, error: str | None) -> None:
     """Report an article the endpoint saved without tags."""
     detail = f"{status}: {error}" if error else status
@@ -330,8 +365,26 @@ def fetch(
         "-o",
         help="Directory for saved Markdown files.",
     ),
+    concurrency: int = typer.Option(
+        4,
+        "--concurrency",
+        "-c",
+        min=1,
+        help="Articles fetched at a time, each from a different domain.",
+    ),
+    interval: float = typer.Option(
+        3.0,
+        "--interval",
+        min=0.0,
+        help="Seconds to wait after a response before the next request to the same domain.",
+    ),
 ) -> None:
-    """Fetch Markdown for PENDING articles via Cloudflare Workers and save."""
+    """Fetch Markdown for PENDING articles via Cloudflare Workers and save.
+
+    Articles from different domains are fetched in parallel.  Requests to one
+    domain are never sent at the same time, and wait --interval seconds after the
+    previous response.  Each result is committed to the DB as it arrives.
+    """
     load_dotenv(dotenv_path=Path(".env"))
 
     resolved_endpoint = endpoint or os.getenv("CHROME2FOAM_ENDPOINT")
@@ -348,24 +401,36 @@ def fetch(
 
     with get_session(engine) as session:
         pending = session.query(Article).filter(Article.status == "PENDING").all()
-        ok = 0
-        err = 0
-        untagged = 0
-        for article in pending:
-            try:
-                result = fetch_markdown(article, resolved_endpoint, resolved_secret)
-                save_markdown(article, result.markdown, output)
-                article.status = "FETCHED"
-                ok += 1
-                if result.tag_status not in (None, "ok"):
-                    _warn_untagged(article.url, result.tag_status, result.tag_error)
-                    untagged += 1
-            except Exception as exc:  # noqa: BLE001
-                typer.echo(f"ERROR fetching {article.url}: {exc}", err=True)
-                article.status = "ERROR"
-                err += 1
-            session.commit()  # persist each result immediately; safe on Ctrl+C
+        scheduler = DomainScheduler([(domain_of(a.url), a) for a in pending], interval)
+        counts = _FetchCounts()
 
+        def fetch_one(url: str) -> FetchResult:
+            return fetch_markdown(url, resolved_endpoint, resolved_secret)
+
+        pool = ThreadPoolExecutor(max_workers=concurrency)
+        running: dict[Future[FetchResult], tuple[str, Article]] = {}
+        try:
+            while scheduler or running:
+                now = time.monotonic()
+                while len(running) < concurrency and (picked := scheduler.pop(now)):
+                    domain, article = picked
+                    # Read the URL here: the session must stay in this thread.
+                    running[pool.submit(fetch_one, article.url)] = (domain, article)
+                wait_for = scheduler.wait_time(now) if len(running) < concurrency else None
+                if not running:
+                    time.sleep(wait_for or 0)
+                    continue
+                finished, _ = wait(running, timeout=wait_for, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    domain, article = running.pop(future)
+                    scheduler.done(domain, time.monotonic())
+                    _save_result(article, future, output, counts)
+                    session.commit()  # persist each result immediately; safe on Ctrl+C
+        finally:
+            # On Ctrl+C, drop the requests not sent yet; articles in flight stay PENDING.
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    ok, err, untagged = counts.ok, counts.err, counts.untagged
     without_tags = f", without tags {untagged}" if untagged else ""
     typer.echo(f"Fetched {ok}, errors {err}{without_tags}.")
 
