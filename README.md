@@ -136,6 +136,22 @@ Each article is committed to the DB immediately, so a Ctrl+C interruption does n
 Re-run `sync` after any interruption to recover `FETCHED` status from inbox files,
 then `fetch` again to continue with the remaining `PENDING` items.
 
+When the endpoint answers with a non-2xx status, `fetch` prints the status and the reason from the body.
+The endpoint may return the reason as JSON in one of these forms; any other body is shown as text, cut to 200 characters:
+
+```json
+{"error": {"message": "Failed to fetch https://example.com/article: HTTP 403 Forbidden"}}
+{"error": "Failed to fetch https://example.com/article: HTTP 403 Forbidden"}
+```
+
+```text
+ERROR fetching https://example.com/article: HTTP 502 Bad Gateway: Failed to fetch https://example.com/article: HTTP 403 Forbidden
+```
+
+The reason tells you how to handle the article: a bot check on the source site (403) or a removed page (404)
+will fail again, so ignore it with `[url_exclude]` in `filter.ini`; maintenance (503) may pass later,
+so run `filter` and `fetch` again.
+
 #### 4. `folders` - List folder paths
 
 ```bash
@@ -315,6 +331,21 @@ chrome2foam fetch --endpoint https://... --secret your_token
 `PENDING` のURLをCloudflare Workers APIに送信し、YAMLフロントマター付きMarkdownを
 `./inbox` に保存します。1件ごとにDBへ書き込むため、Ctrl+Cで中断しても途中結果は保持されます。
 中断後は `sync` -> `fetch` で続きから再開できます。
+
+エンドポイントが2xx以外を返したときは、ステータスと、本文に書かれた理由を表示します。
+理由は次のどちらかのJSONで返せます。それ以外の本文は、先頭200文字をそのまま表示します:
+
+```json
+{"error": {"message": "Failed to fetch https://example.com/article: HTTP 403 Forbidden"}}
+{"error": "Failed to fetch https://example.com/article: HTTP 403 Forbidden"}
+```
+
+```text
+ERROR fetching https://example.com/article: HTTP 502 Bad Gateway: Failed to fetch https://example.com/article: HTTP 403 Forbidden
+```
+
+理由を見て扱いを決めてください。元のサイトのbot対策（403）や、消えたページ（404）は取り直しても通らないので、
+`filter.ini` の `[url_exclude]` で除外します。メンテナンス中（503）なら、後で `filter` -> `fetch` で取り直せます。
 
 #### 4. `folders` - フォルダ一覧
 

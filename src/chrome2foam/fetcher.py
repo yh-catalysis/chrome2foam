@@ -10,6 +10,30 @@ import httpx
 
 from chrome2foam.models import Article
 
+_MAX_REASON_CHARS = 200
+
+
+class FetchError(Exception):
+    """The endpoint answered with a non-2xx status."""
+
+
+def _error_reason(resp: httpx.Response) -> str:
+    """Return the reason the endpoint gave in its body, or the start of the body."""
+    try:
+        error = resp.json()["error"]
+    except (ValueError, KeyError, TypeError):
+        error = None
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        reason = error["message"]
+    elif isinstance(error, str):
+        reason = error
+    else:
+        reason = resp.text
+    reason = " ".join(reason.split())
+    if len(reason) > _MAX_REASON_CHARS:
+        reason = reason[:_MAX_REASON_CHARS] + "..."
+    return reason
+
 
 def fetch_markdown(
     article: Article, endpoint: str, secret: str | None = None, timeout: float = 30.0
@@ -24,7 +48,10 @@ def fetch_markdown(
         headers=headers,
         timeout=timeout,
     )
-    resp.raise_for_status()
+    if not resp.is_success:
+        status = f"HTTP {resp.status_code} {resp.reason_phrase}".rstrip()
+        reason = _error_reason(resp)
+        raise FetchError(f"{status}: {reason}" if reason else status)
     try:
         return resp.json()["markdown"]
     except (ValueError, KeyError):
