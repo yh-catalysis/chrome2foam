@@ -202,6 +202,22 @@ chrome2foam errors
 Lists all `ERROR` articles sorted by folder path (tab-separated: `folder_path<TAB>url`).
 Run `filter` to triage errors into `IGNORED` or `PENDING`.
 
+#### 6. `migrate` - Update saved files
+
+```bash
+chrome2foam migrate --dry-run
+chrome2foam migrate
+```
+
+Brings the front matter of Markdown files saved by older versions up to date:
+
+- A second front matter block from the endpoint is merged into the first one, the same way `fetch` now does.
+- `bookmarked` is added from the DB, matched by `source`. Run `sync` first so the DB has the dates.
+- Front matter written by older versions that is not valid YAML (e.g. a title with a double quote) is rewritten as YAML.
+
+Files that are already up to date and files without front matter are not touched.
+`--dry-run` lists the files that would change and what would change, without writing.
+
 ### Migration Notes
 
 #### v0.1.x → v0.2.0 (breaking change)
@@ -426,6 +442,22 @@ chrome2foam errors
 
 `ERROR` ステータスの記事をフォルダパス順で一覧表示（タブ区切り: `フォルダパス<TAB>URL`）。
 `filter` を実行してERRORを `IGNORED` または `PENDING` に振り分けてください。
+
+#### 6. `migrate` - 保存済みファイルの更新
+
+```bash
+chrome2foam migrate --dry-run
+chrome2foam migrate
+```
+
+古い版で保存したMarkdownのフロントマターを、今の形に直します:
+
+- エンドポイントが返した2つ目のフロントマターを、`fetch` と同じ規則で先頭のブロックにまとめる。
+- DB の追加日を `source` で突き合わせ、`bookmarked` を足す。先に `sync` を実行して、DB に追加日を入れておく。
+- 古い版が書いた、YAML として正しくないフロントマター（タイトルに `"` が入ったものなど）を YAML で書き直す。
+
+すでに今の形のファイルと、フロントマターのないファイルは変更しません。
+`--dry-run` を付けると、書き込まずに、変わるファイルと変わる内容だけを表示します。
 
 ### マイグレーションノート
 
