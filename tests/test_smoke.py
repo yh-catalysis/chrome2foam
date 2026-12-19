@@ -38,11 +38,17 @@ class _FakeWorker(BaseHTTPRequestHandler):
     """Stand-in for the Cloudflare Workers endpoint."""
 
     received: list[tuple[str | None, dict]] = []
+    # metadata to return, by article URL
+    metadata: dict[str, dict] = {}
 
     def do_POST(self) -> None:
         length = int(self.headers["Content-Length"])
-        self.received.append((self.headers["Authorization"], json.loads(self.rfile.read(length))))
-        body = json.dumps({"markdown": "# Hello"}).encode()
+        request = json.loads(self.rfile.read(length))
+        self.received.append((self.headers["Authorization"], request))
+        response: dict = {"markdown": "# Hello"}
+        if request["url"] in self.metadata:
+            response["metadata"] = self.metadata[request["url"]]
+        body = json.dumps(response).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -56,6 +62,7 @@ class _FakeWorker(BaseHTTPRequestHandler):
 @pytest.fixture
 def worker_url() -> Iterator[str]:
     _FakeWorker.received.clear()
+    _FakeWorker.metadata.clear()
     server = HTTPServer(("127.0.0.1", 0), _FakeWorker)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -95,3 +102,36 @@ def test_sync_filter_fetch(
 
     assert _run("folders", "--status", "FETCHED").strip() == "Bar"
     assert "No ERROR articles." in _run("errors")
+
+
+def test_fetch_warns_about_untagged_articles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worker_url: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    urls = [f"https://example.com/{name}" for name in ("ok", "empty", "failed")]
+    bookmarks = {
+        "roots": {
+            "bookmark_bar": {
+                "type": "folder",
+                "name": "Bar",
+                "children": [{"type": "url", "name": url, "url": url} for url in urls],
+            }
+        }
+    }
+    Path("Bookmarks").write_text(json.dumps(bookmarks), encoding="utf-8")
+    _FakeWorker.metadata.update(
+        {
+            urls[0]: {"tags": {"status": "ok"}},
+            urls[1]: {"tags": {"status": "empty"}},
+            urls[2]: {"tags": {"status": "failed", "error": "Daily limit reached"}},
+        }
+    )
+    _run("sync", "--bookmarks", "Bookmarks")
+
+    result = CliRunner().invoke(app, ["fetch", "--endpoint", worker_url])
+    assert result.exit_code == 0, result.output
+    assert "Fetched 3, errors 0, without tags 2." in result.stdout
+    assert result.stderr.splitlines() == [
+        f"WARNING saved without tags {urls[1]}: empty",
+        f"WARNING saved without tags {urls[2]}: failed: Daily limit reached",
+    ]

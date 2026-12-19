@@ -282,6 +282,12 @@ def filter_cmd(
         typer.echo("(dry-run: no changes written)")
 
 
+def _warn_untagged(url: str, status: str, error: str | None) -> None:
+    """Report an article the endpoint saved without tags."""
+    detail = f"{status}: {error}" if error else status
+    typer.echo(f"WARNING saved without tags {url}: {detail}", err=True)
+
+
 @app.command()
 def fetch(
     db: Path = typer.Option("chrome2foam.db", "--db", help="SQLite database path."),
@@ -323,19 +329,24 @@ def fetch(
         pending = session.query(Article).filter(Article.status == "PENDING").all()
         ok = 0
         err = 0
+        untagged = 0
         for article in pending:
             try:
-                md = fetch_markdown(article, resolved_endpoint, resolved_secret)
-                save_markdown(article, md, output)
+                result = fetch_markdown(article, resolved_endpoint, resolved_secret)
+                save_markdown(article, result.markdown, output)
                 article.status = "FETCHED"
                 ok += 1
+                if result.tag_status not in (None, "ok"):
+                    _warn_untagged(article.url, result.tag_status, result.tag_error)
+                    untagged += 1
             except Exception as exc:  # noqa: BLE001
                 typer.echo(f"ERROR fetching {article.url}: {exc}", err=True)
                 article.status = "ERROR"
                 err += 1
             session.commit()  # persist each result immediately; safe on Ctrl+C
 
-    typer.echo(f"Fetched {ok}, errors {err}.")
+    without_tags = f", without tags {untagged}" if untagged else ""
+    typer.echo(f"Fetched {ok}, errors {err}{without_tags}.")
 
 
 @app.command()
