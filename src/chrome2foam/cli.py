@@ -13,9 +13,10 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from chrome2foam.config import default_chrome_bookmarks_path
 from chrome2foam.database import get_session, init_db
 from chrome2foam.extractor import parse_bookmarks
-from chrome2foam.fetcher import fetch_markdown, save_markdown
+from chrome2foam.fetcher import fetch_markdown, local_date, save_markdown
 from chrome2foam.filter_config import ensure_config, ensure_example, load_rules, should_keep
 from chrome2foam.frontmatter import split_frontmatter
+from chrome2foam.migrate import UnreadableFrontmatterError, migrate_text
 from chrome2foam.models import Article
 
 app = typer.Typer(help="chrome2foam - Sync Chrome bookmarks to Markdown inbox.")
@@ -376,3 +377,55 @@ def errors(
         return
     for a in rows:
         typer.echo(f"{a.folder_path}\t{a.url}")
+
+
+@app.command()
+def migrate(
+    inbox: Path = typer.Option(
+        "./inbox", "--inbox", "-i", help="Inbox directory with saved Markdown files."
+    ),
+    db: Path = typer.Option("chrome2foam.db", "--db", help="SQLite database path."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", "-n", help="Show what would change without writing files."
+    ),
+) -> None:
+    """Bring the front matter of saved Markdown files up to date.
+
+    Merges a second front matter block left by older versions into the first one,
+    and adds `bookmarked` from the DB (run `sync` first).  Files that are already
+    up to date, and files without front matter, are left as they are.
+    """
+    if not inbox.is_dir():
+        typer.echo(f"Inbox directory not found: {inbox}", err=True)
+        raise typer.Exit(code=1)
+
+    engine = init_db(db)
+    with get_session(engine) as session:
+        bookmarked = {
+            a.url: local_date(a.bookmarked_at)
+            for a in session.query(Article).filter(Article.bookmarked_at.is_not(None))
+        }
+
+    updated = 0
+    unchanged = 0
+    unreadable = 0
+    for md_file in sorted(inbox.rglob("*.md")):
+        text = md_file.read_text(encoding="utf-8")
+        try:
+            result = migrate_text(text, bookmarked)
+        except UnreadableFrontmatterError:
+            typer.echo(f"SKIP {md_file}: the front matter is not valid YAML", err=True)
+            unreadable += 1
+            continue
+        if not result.changes:
+            unchanged += 1
+            continue
+        typer.echo(f"{md_file}: {'; '.join(result.changes)}")
+        if not dry_run:
+            md_file.write_text(result.text, encoding="utf-8")
+        updated += 1
+
+    verb = "Would update" if dry_run else "Updated"
+    typer.echo(f"{verb} {updated} files ({unchanged} unchanged, {unreadable} skipped).")
+    if dry_run:
+        typer.echo("(dry-run: no files written)")

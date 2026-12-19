@@ -119,7 +119,7 @@ def split_endpoint_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
     raw, rest = block
     data = parse_block(raw)
     if data is None:
-        data = None if _is_yaml(raw) else _parse_loose(raw)
+        data = None if is_yaml(raw) else _parse_loose(raw)
     else:
         loose = _parse_loose(raw)
         if loose is not None and any(
@@ -131,7 +131,8 @@ def split_endpoint_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
     return data, rest
 
 
-def _is_yaml(raw: str) -> bool:
+def is_yaml(raw: str) -> bool:
+    """Return whether *raw* parses as YAML at all."""
     try:
         yaml.safe_load(raw)
     except yaml.YAMLError:
