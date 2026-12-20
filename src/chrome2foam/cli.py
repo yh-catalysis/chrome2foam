@@ -585,10 +585,11 @@ def migrate(
         False, "--dry-run", "-n", help="Show what would change without writing files."
     ),
 ) -> None:
-    """Bring the front matter of saved Markdown files up to date.
+    """Bring saved Markdown files up to date.
 
     Merges a second front matter block left by older versions into the first one,
-    and adds `bookmarked` from the DB (run `sync` first).  Files that are already
+    adds `bookmarked` from the DB (run `sync` first), and escapes hashtags in the
+    body that Foam would read as tags.  Files that are already
     up to date, and files without front matter, are left as they are.
     """
     if not inbox.is_dir():

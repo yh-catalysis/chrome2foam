@@ -198,3 +198,9 @@ def test_saved_frontmatter_source(text: str) -> None:
 def test_saved_frontmatter_without_source() -> None:
     assert _saved_frontmatter('---\ntitle: "x"\n---\n') is None
     assert _saved_frontmatter("# No front matter\n") is None
+
+
+def test_body_hashtags_are_escaped(tmp_path: Path) -> None:
+    text = _save(tmp_path, "# Title\n\nPosted with #news\n\n```\n#include <x>\n```\n")
+    _, body = split_frontmatter(text)
+    assert body == "\n# Title\n\nPosted with \\#news\n\n```\n#include <x>\n```\n"

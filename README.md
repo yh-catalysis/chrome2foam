@@ -220,6 +220,10 @@ When a key appears in both, chrome2foam's value is kept; a different `title` fro
 An empty `tags: []` is kept as returned, so you can tell articles the endpoint could not tag
 from endpoints that return no tags at all.
 
+Foam reads a `#word` in the body as a tag too, so hashtags copied from the page would become tags of the note.
+`fetch` escapes them as `\#word`, which the preview still shows as `#word`.
+Code blocks, inline code and HTML are left as they are, since a backslash would show there.
+
 When the endpoint answers with a non-2xx status, `fetch` prints the status and the reason from the body.
 The endpoint may return the reason as JSON in one of these forms; any other body is shown as text, cut to 200 characters:
 
@@ -273,11 +277,12 @@ chrome2foam migrate --dry-run
 chrome2foam migrate
 ```
 
-Brings the front matter of Markdown files saved by older versions up to date:
+Brings Markdown files saved by older versions up to date:
 
 - A second front matter block from the endpoint is merged into the first one, the same way `fetch` now does.
 - `bookmarked` is added from the DB, matched by `source`. Run `sync` first so the DB has the dates.
 - Front matter written by older versions that is not valid YAML (e.g. a title with a double quote) is rewritten as YAML.
+- Hashtags in the body that Foam would read as tags are escaped, the same way `fetch` now does.
 
 Files that are already up to date and files without front matter are not touched.
 `--dry-run` lists the files that would change and what would change, without writing.
@@ -568,6 +573,10 @@ Foam はファイルの先頭のブロックだけをフロントマターとし
 空の `tags: []` は返ってきたとおりに残すので、エンドポイントがタグを付けられなかった記事と、
 タグを返さないエンドポイントとを見分けられます。
 
+Foam は本文の `#word` もタグとして読むので、ページから写したハッシュタグがノートのタグになってしまいます。
+`fetch` はこれを `\#word` とエスケープします。プレビューでは `#word` のまま表示されます。
+コードブロック、インラインコード、HTML の中は `\` がそのまま表示されるので、変更しません。
+
 エンドポイントが2xx以外を返したときは、ステータスと、本文に書かれた理由を表示します。
 理由は次のどちらかのJSONで返せます。それ以外の本文は、先頭200文字をそのまま表示します:
 
@@ -619,11 +628,12 @@ chrome2foam migrate --dry-run
 chrome2foam migrate
 ```
 
-古い版で保存したMarkdownのフロントマターを、今の形に直します:
+古い版で保存したMarkdownを、今の形に直します:
 
 - エンドポイントが返した2つ目のフロントマターを、`fetch` と同じ規則で先頭のブロックにまとめる。
 - DB の追加日を `source` で突き合わせ、`bookmarked` を足す。先に `sync` を実行して、DB に追加日を入れておく。
 - 古い版が書いた、YAML として正しくないフロントマター（タイトルに `"` が入ったものなど）を YAML で書き直す。
+- Foam がタグとして読む本文のハッシュタグを、`fetch` と同じ規則でエスケープする。
 
 すでに今の形のファイルと、フロントマターのないファイルは変更しません。
 `--dry-run` を付けると、書き込まずに、変わるファイルと変わる内容だけを表示します。
