@@ -16,6 +16,7 @@ from chrome2foam.frontmatter import (
     split_endpoint_frontmatter,
     write_markdown,
 )
+from chrome2foam.hashtags import escape_hashtags
 from chrome2foam.models import Article
 
 _MAX_REASON_CHARS = 200
@@ -209,6 +210,8 @@ def save_markdown(
         frontmatter = merge_frontmatter(frontmatter, endpoint_frontmatter)
         body = body.lstrip("\r\n")
 
+    # Foam would read the page's own hashtags in the body as tags of the note.
+    body, _ = escape_hashtags(body)
     content = dump_frontmatter(frontmatter) + body
     dest = dest_dir / filename
     # Path.write_text() would turn "\n" into "\r\n" on Windows, and so a CRLF in

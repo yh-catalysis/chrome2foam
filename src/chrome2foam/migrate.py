@@ -1,4 +1,4 @@
-"""Bring the front matter of files saved by older versions up to date."""
+"""Bring files saved by older versions up to date."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from chrome2foam.frontmatter import (
     split_block,
     split_endpoint_frontmatter,
 )
+from chrome2foam.hashtags import escape_hashtags
 
 # Older versions wrote these lines verbatim, without escaping quotes in the values.
 _LEGACY_LINE = re.compile(r'^(title|source|category): "(.*)"$|^(date): (\d{4}-\d{2}-\d{2})$')
@@ -84,6 +85,7 @@ def migrate_text(text: str, bookmarked: dict[str, date]) -> Migration:
       merged into the first, as ``fetch`` does for new files.  It is read like
       the endpoint's block in ``fetch``, so values not escaped for YAML are kept.
     - ``bookmarked`` is added from *bookmarked* (``source`` URL to date) when missing.
+    - Hashtags in the body that Foam would read as tags are escaped, as ``fetch`` does.
 
     Text without a leading ``---`` block is returned unchanged.  Raises
     :class:`UnreadableFrontmatterError` when the leading block cannot be read.
@@ -115,6 +117,16 @@ def migrate_text(text: str, bookmarked: dict[str, date]) -> Migration:
         frontmatter = _insert_after(frontmatter, "date", "bookmarked", bookmarked[source])
         changes.append(f"added bookmarked: {bookmarked[source].isoformat()}")
 
+    escaped_body, escaped = escape_hashtags(body)
+    if not escaped:
+        if not changes:
+            return Migration(text)
+        return Migration(dump_frontmatter(frontmatter) + body, changes)
     if not changes:
-        return Migration(text)
-    return Migration(dump_frontmatter(frontmatter) + body, changes)
+        # Only the body changes: keep the front matter as it was written.
+        return Migration(
+            text[: len(text) - len(body)] + escaped_body,
+            [f"escaped {escaped} hashtags in the body"],
+        )
+    changes.append(f"escaped {escaped} hashtags in the body")
+    return Migration(dump_frontmatter(frontmatter) + escaped_body, changes)

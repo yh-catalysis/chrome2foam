@@ -92,6 +92,21 @@ def test_unchanged(text: str) -> None:
     assert result.text == text
 
 
+def test_escapes_body_hashtags_and_keeps_front_matter() -> None:
+    text = f"---\ntitle:   A\nsource: {SOURCE}\nbookmarked: 2020-01-01\n---\n\nSee #a and #b\n"
+    result = migrate_text(text, {})
+    assert result.text == text.replace("#a and #b", "\\#a and \\#b")
+    assert result.changes == ["escaped 2 hashtags in the body"]
+    assert migrate_text(result.text, {}).changes == []
+
+
+def test_escapes_body_hashtags_with_other_changes() -> None:
+    result = migrate_text(TWO_BLOCKS + "\nPosted with #news\n", BOOKMARKED)
+    _, body = split_frontmatter(result.text)
+    assert body == "\n# Hello\n\nPosted with \\#news\n"
+    assert result.changes[-1] == "escaped 1 hashtags in the body"
+
+
 def test_legacy_block_with_quotes_in_title() -> None:
     text = (
         f'---\ntitle: "Say "hi":\u2028now"\nsource: "{SOURCE}"\n'
