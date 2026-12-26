@@ -127,7 +127,7 @@ This command requires a compatible HTTP endpoint that accepts:
 POST {endpoint}
 Content-Type: application/json
 
-{"url": "https://example.com/article"}
+{"url": "https://example.com/article", "mainContent": true}
 ```
 
 and returns:
@@ -152,6 +152,30 @@ and counts it at the end. Endpoints that do not return `metadata.tags` get no wa
 ```text
 WARNING saved without tags https://example.com/article: failed: Daily limit reached
 Fetched 10, errors 0, without tags 1.
+```
+
+`mainContent` asks the endpoint to convert only the main content of the page (e.g. its `<article>` or `<main>` element),
+without the menus, rankings and related links around it. An endpoint that does not support it can ignore the key
+and convert the whole page. An endpoint that supports it may report the CSS selector it used in the optional `metadata.mainContent`,
+with `null` when no element qualified and it converted the whole page:
+
+```json
+{
+  "markdown": "# Article title\n...",
+  "metadata": {"mainContent": {"selector": null}}
+}
+```
+
+`fetch` saves these articles as usual and counts them at the end:
+
+```text
+Fetched 10, errors 0, whole page 3.
+```
+
+Use `--no-main-content` to save whole pages, or when your endpoint rejects unknown keys. Only `url` is sent then:
+
+```bash
+chrome2foam fetch --no-main-content
 ```
 
 [Web2Markdown](https://github.com/maroon1st/Web2MarkDown) (Cloudflare Workers) is the reference implementation.
@@ -484,7 +508,7 @@ chrome2foam filter --retry-gone
 POST {endpoint}
 Content-Type: application/json
 
-{"url": "https://example.com/article"}
+{"url": "https://example.com/article", "mainContent": true}
 ```
 
 レスポンス:
@@ -509,6 +533,31 @@ Content-Type: application/json
 ```text
 WARNING saved without tags https://example.com/article: failed: Daily limit reached
 Fetched 10, errors 0, without tags 1.
+```
+
+`mainContent` は、ページの本文（`<article>` や `<main>` の要素など）だけを変換し、まわりのメニュー、ランキング、関連記事を
+除くようエンドポイントに頼むものです。対応していないエンドポイントは、このキーを無視してページ全体を変換してかまいません。
+対応しているエンドポイントは、使った CSS セレクタを、任意の `metadata.mainContent` で返せます。
+条件に合う要素がなく、ページ全体を変換したときは `null` にします:
+
+```json
+{
+  "markdown": "# 記事タイトル\n...",
+  "metadata": {"mainContent": {"selector": null}}
+}
+```
+
+`fetch` はこの記事も普段どおり保存し、最後に件数を出します:
+
+```text
+Fetched 10, errors 0, whole page 3.
+```
+
+ページ全体を保存したいときや、エンドポイントが知らないキーを拒否するときは、`--no-main-content` を付けてください。
+`url` だけを送ります:
+
+```bash
+chrome2foam fetch --no-main-content
 ```
 
 [Web2Markdown](https://github.com/maroon1st/Web2MarkDown)（Cloudflare Workers）が参照実装です。

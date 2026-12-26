@@ -92,7 +92,9 @@ def test_sync_filter_fetch(
     assert "IGNORED:      0 ->      1" in _run("filter")
 
     assert "Fetched 1, errors 0." in _run("fetch", "--endpoint", worker_url, "--secret", "token")
-    assert _FakeWorker.received == [("Bearer token", {"url": "https://example.com/article"})]
+    assert _FakeWorker.received == [
+        ("Bearer token", {"url": "https://example.com/article", "mainContent": True})
+    ]
 
     saved = list(Path("inbox/Bar").glob("*-Article.md"))
     assert len(saved) == 1
@@ -135,3 +137,30 @@ def test_fetch_warns_about_untagged_articles(
         f"WARNING saved without tags {urls[1]}: empty",
         f"WARNING saved without tags {urls[2]}: failed: Daily limit reached",
     ]
+
+
+def test_fetch_counts_whole_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worker_url: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("Bookmarks").write_text(json.dumps(BOOKMARKS), encoding="utf-8")
+    _FakeWorker.metadata["https://example.com/article"] = {"mainContent": {"selector": None}}
+    _run("sync", "--bookmarks", "Bookmarks")
+
+    result = CliRunner().invoke(app, ["fetch", "--endpoint", worker_url, "--interval", "0"])
+    assert result.exit_code == 0, result.output
+    assert "Fetched 2, errors 0, whole page 1." in result.stdout
+    assert result.stderr == ""
+    assert "No ERROR articles." in _run("errors")
+
+
+def test_fetch_no_main_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worker_url: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("Bookmarks").write_text(json.dumps(BOOKMARKS), encoding="utf-8")
+    _run("sync", "--bookmarks", "Bookmarks")
+    _run("filter")
+
+    _run("fetch", "--endpoint", worker_url, "--no-main-content")
+    assert [body for _, body in _FakeWorker.received] == [{"url": "https://example.com/article"}]

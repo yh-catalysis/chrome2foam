@@ -176,7 +176,7 @@ def test_fetch_error_reads_the_status_of_the_source(
 
 
 def _fake_fetch(monkeypatch: pytest.MonkeyPatch, requested: list[str]) -> None:
-    def fetch_one(url: str, endpoint: str, secret: str | None = None) -> FetchResult:
+    def fetch_one(url: str, endpoint: str, secret: str | None, **_: object) -> FetchResult:
         requested.append(url)
         if url == DEAD:
             raise FetchError("HTTP 502 Bad Gateway", 502, 404)
