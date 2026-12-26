@@ -82,32 +82,57 @@ class FetchResult:
     # when the endpoint does not report on tags.
     tag_status: str | None = None
     tag_error: str | None = None
+    # Whether the endpoint found no main content and converted the whole page.
+    whole_page: bool = False
+
+
+def _metadata(body: object, key: str) -> dict[str, Any] | None:
+    """Return the object at ``metadata.<key>`` in the response body, or None."""
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    value = metadata.get(key) if isinstance(metadata, dict) else None
+    return value if isinstance(value, dict) else None
 
 
 def _tag_report(body: object) -> tuple[str | None, str | None]:
     """Return (status, error) from ``metadata.tags`` in the response body."""
-    metadata = body.get("metadata") if isinstance(body, dict) else None
-    tags = metadata.get("tags") if isinstance(metadata, dict) else None
-    if not isinstance(tags, dict) or not isinstance(tags.get("status"), str):
+    tags = _metadata(body, "tags")
+    if tags is None or not isinstance(tags.get("status"), str):
         return None, None
     error = tags.get("error")
     return tags["status"], _shorten(error) if isinstance(error, str) else None
 
 
+def _is_whole_page(body: object) -> bool:
+    """Whether ``metadata.mainContent.selector`` is there and is null."""
+    main_content = _metadata(body, "mainContent")
+    return (
+        main_content is not None and "selector" in main_content and main_content["selector"] is None
+    )
+
+
 def fetch_markdown(
-    url: str, endpoint: str, secret: str | None = None, timeout: float = 30.0
+    url: str,
+    endpoint: str,
+    secret: str | None = None,
+    timeout: float = 30.0,
+    *,
+    main_content: bool = True,
 ) -> FetchResult:
     """POST *url* to the Cloudflare Workers *endpoint* and return its Markdown.
 
     Takes the URL rather than the Article, so that it can run in a worker thread
-    without touching the DB session.
+    without touching the DB session.  With *main_content*, the endpoint is asked
+    to leave out the menus and lists around the article.
     """
+    payload: dict[str, Any] = {"url": url}
+    if main_content:
+        payload["mainContent"] = True
     headers: dict[str, str] = {}
     if secret:
         headers["Authorization"] = f"Bearer {secret}"
     resp = httpx.post(
         endpoint,
-        json={"url": url},
+        json=payload,
         headers=headers,
         timeout=timeout,
     )
@@ -126,7 +151,7 @@ def fetch_markdown(
     except (ValueError, KeyError, TypeError):
         return FetchResult(resp.text)
     tag_status, tag_error = _tag_report(body)
-    return FetchResult(markdown, tag_status, tag_error)
+    return FetchResult(markdown, tag_status, tag_error, _is_whole_page(body))
 
 
 def local_date(utc: datetime) -> date:

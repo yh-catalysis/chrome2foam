@@ -401,6 +401,7 @@ class _FetchCounts:
     err: int = 0
     gone: int = 0
     untagged: int = 0
+    whole_page: int = 0
 
 
 def _save_result(
@@ -430,6 +431,8 @@ def _save_result(
     if result.tag_status not in (None, "ok"):
         _warn_untagged(article.url, result.tag_status, result.tag_error)
         counts.untagged += 1
+    if result.whole_page:
+        counts.whole_page += 1
 
 
 def _warn_untagged(url: str, status: str, error: str | None) -> None:
@@ -472,6 +475,11 @@ def fetch(
         min=0.0,
         help="Seconds to wait after a response before the next request to the same domain.",
     ),
+    main_content: bool = typer.Option(
+        True,
+        "--main-content/--no-main-content",
+        help="Ask the endpoint to convert only the main content of the page.",
+    ),
 ) -> None:
     """Fetch Markdown for PENDING articles via Cloudflare Workers and save.
 
@@ -499,7 +507,9 @@ def fetch(
         counts = _FetchCounts()
 
         def fetch_one(url: str) -> FetchResult:
-            return fetch_markdown(url, resolved_endpoint, resolved_secret)
+            return fetch_markdown(
+                url, resolved_endpoint, resolved_secret, main_content=main_content
+            )
 
         pool = ThreadPoolExecutor(max_workers=concurrency)
         running: dict[Future[FetchResult], tuple[str, Article]] = {}
@@ -527,7 +537,8 @@ def fetch(
     ok, err, untagged = counts.ok, counts.err, counts.untagged
     gone = f", gone {counts.gone}" if counts.gone else ""
     without_tags = f", without tags {untagged}" if untagged else ""
-    typer.echo(f"Fetched {ok}, errors {err}{gone}{without_tags}.")
+    whole_page = f", whole page {counts.whole_page}" if counts.whole_page else ""
+    typer.echo(f"Fetched {ok}, errors {err}{gone}{without_tags}{whole_page}.")
 
 
 @app.command()

@@ -60,6 +60,24 @@ def test_tag_report(
     assert (result.tag_status, result.tag_error) == (status, error)
 
 
+@pytest.mark.parametrize(
+    ("metadata", "whole_page"),
+    [
+        ({"mainContent": {"selector": None}}, True),
+        ({"mainContent": {"selector": "article"}}, False),
+        ({"mainContent": {}}, False),
+        ({"mainContent": None}, False),
+        ({"mainContent": "article"}, False),
+        ({}, False),
+        ("not a dict", False),
+    ],
+)
+def test_whole_page(monkeypatch: pytest.MonkeyPatch, metadata: object, whole_page: bool) -> None:
+    body = {"markdown": "# Hello", "metadata": metadata}
+    _respond(monkeypatch, httpx.Response(200, json=body))
+    assert fetch_markdown(ARTICLE.url, ENDPOINT).whole_page is whole_page
+
+
 def test_error_message_from_json_body(monkeypatch: pytest.MonkeyPatch) -> None:
     body = {"error": {"message": "Failed to fetch https://example.com/article: HTTP 403 Forbidden"}}
     message = _error_message(monkeypatch, httpx.Response(502, json=body))
