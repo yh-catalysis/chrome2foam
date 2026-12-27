@@ -162,13 +162,15 @@ def fetch_markdown(
 
     Takes the URL rather than the Article, so that it can run in a worker thread
     without touching the DB session.  With *main_content*, the endpoint is asked
-    to leave out the menus and lists around the article.  *css_selector* names the
-    element to convert; raises EmptySelectionError when it holds almost no text.
+    to leave out the menus and lists around the article, and the JSON-LD of the page.
+    *css_selector* names the element to convert; raises EmptySelectionError when it
+    holds almost no text.
     With *multi_page*, the endpoint is asked to join the pages of an article.
     """
     payload: dict[str, Any] = {"url": url}
     if main_content:
         payload["mainContent"] = True
+        payload["omitJsonLd"] = True
     if css_selector:
         payload["cssSelector"] = css_selector
     if multi_page:

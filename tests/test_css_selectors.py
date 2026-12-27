@@ -101,7 +101,13 @@ def test_fetch_sends_the_selector(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     payload, status, _, saved = _fetch(
         monkeypatch, tmp_path, {"markdown": ARTICLE}, "--config", str(config)
     )
-    assert payload == {"url": URL, "mainContent": True, "cssSelector": "#body", "multiPage": True}
+    assert payload == {
+        "url": URL,
+        "mainContent": True,
+        "omitJsonLd": True,
+        "cssSelector": "#body",
+        "multiPage": True,
+    }
     assert (status, saved) == ("FETCHED", 1)
 
 
