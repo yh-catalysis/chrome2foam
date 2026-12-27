@@ -411,6 +411,7 @@ class _FetchCounts:
     gone: int = 0
     untagged: int = 0
     whole_page: int = 0
+    partial: int = 0
 
 
 def _save_result(
@@ -443,6 +444,9 @@ def _save_result(
     if result.whole_page:
         typer.echo(f"WHOLE PAGE saved {article.url}", err=True)
         counts.whole_page += 1
+    if result.partial_reason:
+        typer.echo(f"PARTIAL saved {article.url}: {result.partial_reason}", err=True)
+        counts.partial += 1
 
 
 def _warn_untagged(url: str, status: str, error: str | None) -> None:
@@ -499,6 +503,13 @@ def fetch(
         "--main-content/--no-main-content",
         help="Ask the endpoint to convert only the main content of the page.",
     ),
+    multi_page: bool | None = typer.Option(
+        None,
+        "--multi-page/--no-multi-page",
+        help="Ask the endpoint to join the pages of an article split into several."
+        " On by default, except with --no-main-content.",
+        show_default=False,
+    ),
     config: Path = typer.Option(
         "filter.ini",
         "--config",
@@ -525,6 +536,8 @@ def fetch(
 
     # --no-main-content saves whole pages, so the selectors do not apply either.
     selectors = _selector_rules(config) if main_content else []
+    # Endpoints that reject unknown keys need --no-main-content alone to send only the URL.
+    join_pages = main_content if multi_page is None else multi_page
 
     engine = init_db(db)
 
@@ -540,6 +553,7 @@ def fetch(
                 resolved_secret,
                 main_content=main_content,
                 css_selector=selector_for(url, selectors),
+                multi_page=join_pages,
             )
 
         pool = ThreadPoolExecutor(max_workers=concurrency)
@@ -569,7 +583,8 @@ def fetch(
     gone = f", gone {counts.gone}" if counts.gone else ""
     without_tags = f", without tags {untagged}" if untagged else ""
     whole_page = f", whole page {counts.whole_page}" if counts.whole_page else ""
-    typer.echo(f"Fetched {ok}, errors {err}{gone}{without_tags}{whole_page}.")
+    partial = f", partial {counts.partial}" if counts.partial else ""
+    typer.echo(f"Fetched {ok}, errors {err}{gone}{without_tags}{whole_page}{partial}.")
 
 
 @app.command()

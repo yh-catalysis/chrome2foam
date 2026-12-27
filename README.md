@@ -127,7 +127,7 @@ This command requires a compatible HTTP endpoint that accepts:
 POST {endpoint}
 Content-Type: application/json
 
-{"url": "https://example.com/article", "mainContent": true}
+{"url": "https://example.com/article", "mainContent": true, "multiPage": true}
 ```
 
 and returns:
@@ -193,7 +193,7 @@ e.g. `^https?://([^/]+\.)?example\.com/`. Use `--config` to read another file.
 `fetch` adds the selector to the request as the optional `cssSelector`. It should take precedence over `mainContent`:
 
 ```json
-{"url": "https://example.com/article", "mainContent": true, "cssSelector": "#article-body"}
+{"url": "https://example.com/article", "mainContent": true, "cssSelector": "#article-body", "multiPage": true}
 ```
 
 When almost no text comes back (fewer than 50 characters), the selector probably matches nothing on that page.
@@ -204,10 +204,42 @@ ERROR fetching https://example.com/article: CSS selector '#article-body' left al
 ```
 
 Use `--no-main-content` to save whole pages, or when your endpoint rejects unknown keys.
-Only `url` is sent then, and `[css_selectors]` is not used:
+Only `url` is sent then, and `[css_selectors]` is not used. Add `--multi-page` to still join the pages:
 
 ```bash
 chrome2foam fetch --no-main-content
+```
+
+`multiPage` asks the endpoint to read the pages that follow, when an article is split into several, and to join them
+into one Markdown. An endpoint that does not support it can ignore the key. An endpoint that supports it may report
+the outcome in the optional `metadata.multiPage`:
+
+```json
+{
+  "markdown": "# Article title\n...",
+  "metadata": {
+    "multiPage": {
+      "pages": ["https://example.com/article", "https://example.com/article?page=2"],
+      "complete": false,
+      "stopReason": "time_limit"
+    }
+  }
+}
+```
+
+When `complete` is `false`, `fetch` still saves the article as `FETCHED`, but lists it with `stopReason` and the optional `error`,
+and counts it at the end:
+
+```text
+PARTIAL saved https://example.com/article: time_limit after 2 page(s)
+Fetched 10, errors 0, partial 1.
+```
+
+`--interval` does not apply between the pages of one article, because the endpoint fetches them.
+Use `--no-multi-page` to save only the bookmarked page:
+
+```bash
+chrome2foam fetch --no-multi-page
 ```
 
 [Web2Markdown](https://github.com/maroon1st/Web2MarkDown) (Cloudflare Workers) is the reference implementation.
@@ -540,7 +572,7 @@ chrome2foam filter --retry-gone
 POST {endpoint}
 Content-Type: application/json
 
-{"url": "https://example.com/article", "mainContent": true}
+{"url": "https://example.com/article", "mainContent": true, "multiPage": true}
 ```
 
 レスポンス:
@@ -606,7 +638,7 @@ patterns =
 `fetch` は、当てはまる記事のリクエストに、任意の `cssSelector` を付けます。`mainContent` より優先されるものとして送ります:
 
 ```json
-{"url": "https://example.com/article", "mainContent": true, "cssSelector": "#article-body"}
+{"url": "https://example.com/article", "mainContent": true, "cssSelector": "#article-body", "multiPage": true}
 ```
 
 返ってきた本文がほとんどないとき（50文字未満）は、セレクタがそのページのどの要素にも一致していないと考えられます。
@@ -617,10 +649,42 @@ ERROR fetching https://example.com/article: CSS selector '#article-body' left al
 ```
 
 ページ全体を保存したいときや、エンドポイントが知らないキーを拒否するときは、`--no-main-content` を付けてください。
-`url` だけを送り、`[css_selectors]` も使いません:
+`url` だけを送り、`[css_selectors]` も使いません。ページをまとめるのは続けたいときは、`--multi-page` も付けます:
 
 ```bash
 chrome2foam fetch --no-main-content
+```
+
+`multiPage` は、記事が複数のページに分かれているときに、続きのページも読んで1つの Markdown にまとめるよう
+エンドポイントに頼むものです。対応していないエンドポイントは、このキーを無視してかまいません。
+対応しているエンドポイントは、結果を任意の `metadata.multiPage` で返せます:
+
+```json
+{
+  "markdown": "# 記事タイトル\n...",
+  "metadata": {
+    "multiPage": {
+      "pages": ["https://example.com/article", "https://example.com/article?page=2"],
+      "complete": false,
+      "stopReason": "time_limit"
+    }
+  }
+}
+```
+
+`complete` が `false` のときも、`fetch` は記事を保存して `FETCHED` にしますが、`stopReason` と任意の `error` を付けて
+1件ずつ出し、最後に件数を出します:
+
+```text
+PARTIAL saved https://example.com/article: time_limit after 2 page(s)
+Fetched 10, errors 0, partial 1.
+```
+
+1つの記事のページはエンドポイントが取るので、ページの間には `--interval` は効きません。
+ブックマークしたページだけを保存するときは、`--no-multi-page` を付けてください:
+
+```bash
+chrome2foam fetch --no-multi-page
 ```
 
 [Web2Markdown](https://github.com/maroon1st/Web2MarkDown)（Cloudflare Workers）が参照実装です。
