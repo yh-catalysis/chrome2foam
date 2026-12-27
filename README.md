@@ -127,7 +127,7 @@ This command requires a compatible HTTP endpoint that accepts:
 POST {endpoint}
 Content-Type: application/json
 
-{"url": "https://example.com/article", "mainContent": true, "multiPage": true}
+{"url": "https://example.com/article", "mainContent": true, "omitJsonLd": true, "multiPage": true}
 ```
 
 and returns:
@@ -193,7 +193,7 @@ e.g. `^https?://([^/]+\.)?example\.com/`. Use `--config` to read another file.
 `fetch` adds the selector to the request as the optional `cssSelector`. It should take precedence over `mainContent`:
 
 ```json
-{"url": "https://example.com/article", "mainContent": true, "cssSelector": "#article-body", "multiPage": true}
+{"url": "https://example.com/article", "mainContent": true, "omitJsonLd": true, "cssSelector": "#article-body", "multiPage": true}
 ```
 
 When almost no text comes back (fewer than 50 characters), the selector probably matches nothing on that page.
@@ -202,6 +202,9 @@ The article is not saved but marked `ERROR`: fix the selector, then run `filter`
 ```text
 ERROR fetching https://example.com/article: CSS selector '#article-body' left almost no text (0 characters)
 ```
+
+`omitJsonLd` asks the endpoint to leave out the JSON-LD of the page (structured data such as the author and the dates),
+which some converters append to the Markdown as a JSON code block. An endpoint that does not support it can ignore the key.
 
 Use `--no-main-content` to save whole pages, or when your endpoint rejects unknown keys.
 Only `url` is sent then, and `[css_selectors]` is not used. Add `--multi-page` to still join the pages:
@@ -572,7 +575,7 @@ chrome2foam filter --retry-gone
 POST {endpoint}
 Content-Type: application/json
 
-{"url": "https://example.com/article", "mainContent": true, "multiPage": true}
+{"url": "https://example.com/article", "mainContent": true, "omitJsonLd": true, "multiPage": true}
 ```
 
 レスポンス:
@@ -638,7 +641,7 @@ patterns =
 `fetch` は、当てはまる記事のリクエストに、任意の `cssSelector` を付けます。`mainContent` より優先されるものとして送ります:
 
 ```json
-{"url": "https://example.com/article", "mainContent": true, "cssSelector": "#article-body", "multiPage": true}
+{"url": "https://example.com/article", "mainContent": true, "omitJsonLd": true, "cssSelector": "#article-body", "multiPage": true}
 ```
 
 返ってきた本文がほとんどないとき（50文字未満）は、セレクタがそのページのどの要素にも一致していないと考えられます。
@@ -647,6 +650,10 @@ patterns =
 ```text
 ERROR fetching https://example.com/article: CSS selector '#article-body' left almost no text (0 characters)
 ```
+
+`omitJsonLd` は、ページの JSON-LD（著者や日付などの構造化データ）を除くようエンドポイントに頼むものです。
+これを JSON のコードブロックとして Markdown に付け足す変換器があるためです。対応していないエンドポイントは、
+このキーを無視してかまいません。
 
 ページ全体を保存したいときや、エンドポイントが知らないキーを拒否するときは、`--no-main-content` を付けてください。
 `url` だけを送り、`[css_selectors]` も使いません。ページをまとめるのは続けたいときは、`--multi-page` も付けます:

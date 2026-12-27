@@ -95,7 +95,12 @@ def test_sync_filter_fetch(
     assert _FakeWorker.received == [
         (
             "Bearer token",
-            {"url": "https://example.com/article", "mainContent": True, "multiPage": True},
+            {
+                "url": "https://example.com/article",
+                "mainContent": True,
+                "omitJsonLd": True,
+                "multiPage": True,
+            },
         )
     ]
 
@@ -172,8 +177,8 @@ def test_fetch_no_main_content(
 @pytest.mark.parametrize(
     ("args", "keys"),
     [
-        ([], {"mainContent", "multiPage"}),
-        (["--no-multi-page"], {"mainContent"}),
+        ([], {"mainContent", "omitJsonLd", "multiPage"}),
+        (["--no-multi-page"], {"mainContent", "omitJsonLd"}),
         (["--no-main-content"], set()),
         (["--no-main-content", "--multi-page"], {"multiPage"}),
     ],
