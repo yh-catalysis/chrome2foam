@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import configparser
 import os
 import re
 import time
@@ -33,7 +34,15 @@ from chrome2foam.fetcher import (
     local_date,
     save_markdown,
 )
-from chrome2foam.filter_config import ensure_config, ensure_example, load_rules, should_keep
+from chrome2foam.filter_config import (
+    SelectorRule,
+    ensure_config,
+    ensure_example,
+    load_rules,
+    load_selectors,
+    selector_for,
+    should_keep,
+)
 from chrome2foam.frontmatter import read_markdown, split_endpoint_frontmatter, write_markdown
 from chrome2foam.migrate import UnreadableFrontmatterError, migrate_text
 from chrome2foam.models import Article
@@ -432,6 +441,7 @@ def _save_result(
         _warn_untagged(article.url, result.tag_status, result.tag_error)
         counts.untagged += 1
     if result.whole_page:
+        typer.echo(f"WHOLE PAGE saved {article.url}", err=True)
         counts.whole_page += 1
 
 
@@ -439,6 +449,15 @@ def _warn_untagged(url: str, status: str, error: str | None) -> None:
     """Report an article the endpoint saved without tags."""
     detail = f"{status}: {error}" if error else status
     typer.echo(f"WARNING saved without tags {url}: {detail}", err=True)
+
+
+def _selector_rules(config: Path) -> list[SelectorRule]:
+    """Load the CSS selectors in *config*, or exit when the file cannot be read as rules."""
+    try:
+        return load_selectors(config)
+    except (ValueError, configparser.Error) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command()
@@ -480,6 +499,11 @@ def fetch(
         "--main-content/--no-main-content",
         help="Ask the endpoint to convert only the main content of the page.",
     ),
+    config: Path = typer.Option(
+        "filter.ini",
+        "--config",
+        help="INI file whose [css_selectors] name the main content of sites.",
+    ),
 ) -> None:
     """Fetch Markdown for PENDING articles via Cloudflare Workers and save.
 
@@ -499,6 +523,9 @@ def fetch(
         )
         raise typer.Exit(code=1)
 
+    # --no-main-content saves whole pages, so the selectors do not apply either.
+    selectors = _selector_rules(config) if main_content else []
+
     engine = init_db(db)
 
     with get_session(engine) as session:
@@ -508,7 +535,11 @@ def fetch(
 
         def fetch_one(url: str) -> FetchResult:
             return fetch_markdown(
-                url, resolved_endpoint, resolved_secret, main_content=main_content
+                url,
+                resolved_endpoint,
+                resolved_secret,
+                main_content=main_content,
+                css_selector=selector_for(url, selectors),
             )
 
         pool = ThreadPoolExecutor(max_workers=concurrency)

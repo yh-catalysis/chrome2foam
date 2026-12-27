@@ -23,6 +23,10 @@ _MAX_REASON_CHARS = 200
 # The reason the endpoint gives when the source site answered with a non-2xx status.
 _SOURCE_STATUS = re.compile(r"^Failed to fetch \S+: HTTP (\d{3})\b")
 _GONE_STATUSES = frozenset({404, 410})
+# With a CSS selector, fewer characters than this mean that it missed the article.
+_MIN_SELECTED_CHARS = 50
+_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_LINK_TARGET = re.compile(r"\]\([^)]*\)")
 
 
 class FetchError(Exception):
@@ -43,6 +47,10 @@ class FetchError(Exception):
     def gone(self) -> bool:
         """Whether the source site says the page no longer exists (404 or 410)."""
         return self.source_status_code in _GONE_STATUSES
+
+
+class EmptySelectionError(Exception):
+    """The endpoint returned almost no text for the configured CSS selector."""
 
 
 def _source_status(reason: str) -> int | None:
@@ -110,6 +118,21 @@ def _is_whole_page(body: object) -> bool:
     )
 
 
+def _check_selection(markdown: str, css_selector: str) -> None:
+    """Raise EmptySelectionError if *css_selector* left almost no text in *markdown*.
+
+    An endpoint may answer with success and an empty body when no element
+    matches, and even tag that empty body, so the front matter does not count.
+    """
+    _, body = split_endpoint_frontmatter(markdown)
+    text = _LINK_TARGET.sub("", _IMAGE.sub("", body))
+    chars = len("".join(text.split()))
+    if chars < _MIN_SELECTED_CHARS:
+        raise EmptySelectionError(
+            f"CSS selector {css_selector!r} left almost no text ({chars} characters)"
+        )
+
+
 def fetch_markdown(
     url: str,
     endpoint: str,
@@ -117,16 +140,20 @@ def fetch_markdown(
     timeout: float = 30.0,
     *,
     main_content: bool = True,
+    css_selector: str | None = None,
 ) -> FetchResult:
     """POST *url* to the Cloudflare Workers *endpoint* and return its Markdown.
 
     Takes the URL rather than the Article, so that it can run in a worker thread
     without touching the DB session.  With *main_content*, the endpoint is asked
-    to leave out the menus and lists around the article.
+    to leave out the menus and lists around the article.  *css_selector* names the
+    element to convert; raises EmptySelectionError when it holds almost no text.
     """
     payload: dict[str, Any] = {"url": url}
     if main_content:
         payload["mainContent"] = True
+    if css_selector:
+        payload["cssSelector"] = css_selector
     headers: dict[str, str] = {}
     if secret:
         headers["Authorization"] = f"Bearer {secret}"
@@ -149,7 +176,9 @@ def fetch_markdown(
         body = resp.json()
         markdown = body["markdown"]
     except (ValueError, KeyError, TypeError):
-        return FetchResult(resp.text)
+        body, markdown = None, resp.text
+    if css_selector:
+        _check_selection(markdown, css_selector)
     tag_status, tag_error = _tag_report(body)
     return FetchResult(markdown, tag_status, tag_error, _is_whole_page(body))
 

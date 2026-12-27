@@ -105,6 +105,20 @@ patterns =
     # (remove the leading # to activate a pattern)
     # /Shopping
     # /Social
+
+# ============================================================
+# [css_selectors]  Main content of sites where `fetch` saves the whole page.
+# One rule per line: a URL pattern, spaces, then a CSS selector.
+# The first matching line wins, so put rules for specific paths first.
+# Subdomains count only if the pattern matches them:
+#   ^https?://example\\.com/           example.com only
+#   ^https?://([^/]+\\.)?example\\.com/  example.com and its subdomains
+# ============================================================
+[css_selectors]
+patterns =
+    # (remove the leading # to activate a rule)
+    # ^https?://example\\.com/blog/  .post-body
+    # ^https?://example\\.com/       #article-body
 """
 
 
@@ -155,11 +169,7 @@ def load_rules(path: Path) -> list[Rule]:
     Evaluation proceeds through the list; the first matching rule determines
     the outcome ("include" = keep, "exclude" = ignore).
     """
-    cp = configparser.ConfigParser(
-        comment_prefixes=("#", ";"),
-        inline_comment_prefixes=None,  # keep '#' inside multiline values as-is
-    )
-    cp.read(path, encoding="utf-8")
+    cp = _read_config(path)
 
     # Resolve evaluation order
     order_raw = cp.get("settings", "evaluation_order", fallback="").strip()
@@ -190,6 +200,32 @@ def load_rules(path: Path) -> list[Rule]:
     return rules
 
 
+# (URL pattern, CSS selector)
+SelectorRule = tuple[re.Pattern, str]
+
+
+def load_selectors(path: Path) -> list[SelectorRule]:
+    """Return the ``[css_selectors]`` rules in *path*, in order; empty if there are none.
+
+    A URL pattern has no spaces, but a selector may (``#main .body``), so each
+    line is split at the first run of spaces.
+    """
+    # raw: "%" in a pattern or selector is not configparser interpolation.
+    text = _read_config(path).get("css_selectors", "patterns", fallback="", raw=True)
+    rules: list[SelectorRule] = []
+    for line in _rule_lines(text):
+        pattern, *rest = line.split(maxsplit=1)
+        if not rest:
+            raise ValueError(f"{path}: no CSS selector after the URL pattern {pattern!r}")
+        rules.append((_compile_one(pattern, path), rest[0]))
+    return rules
+
+
+def selector_for(url: str, rules: list[SelectorRule]) -> str | None:
+    """Return the CSS selector of the first rule matching *url*, or None."""
+    return next((selector for pattern, selector in rules if pattern.search(url)), None)
+
+
 def should_keep(url: str, folder_path: str, rules: list[Rule]) -> tuple[bool, str]:
     """Return ``(keep, reason)`` for the bookmark.
 
@@ -213,16 +249,26 @@ def should_keep(url: str, folder_path: str, rules: list[Rule]) -> tuple[bool, st
 # --------------------------------------------------------------------------- #
 
 
+def _read_config(path: Path) -> configparser.ConfigParser:
+    cp = configparser.ConfigParser(
+        comment_prefixes=("#", ";"),
+        inline_comment_prefixes=None,  # keep '#' inside multiline values as-is
+    )
+    cp.read(path, encoding="utf-8")
+    return cp
+
+
+def _rule_lines(raw: str) -> list[str]:
+    lines = [line.strip() for line in raw.splitlines()]
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def _compile_one(pattern: str, source: Path) -> re.Pattern:
+    try:
+        return re.compile(pattern, re.IGNORECASE)
+    except re.error as exc:
+        raise ValueError(f"{source}: invalid regex {pattern!r}: {exc}") from exc
+
+
 def _compile(raw: str, source: Path) -> list[re.Pattern]:
-    patterns: list[re.Pattern] = []
-    for lineno, line in enumerate(raw.splitlines(), start=1):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        try:
-            patterns.append(re.compile(stripped, re.IGNORECASE))
-        except re.error as exc:
-            raise ValueError(
-                f"{source}:{lineno}: invalid regex {stripped!r}: {exc}",
-            ) from exc
-    return patterns
+    return [_compile_one(line, source) for line in _rule_lines(raw)]
