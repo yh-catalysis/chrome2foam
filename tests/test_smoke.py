@@ -150,7 +150,7 @@ def test_fetch_counts_whole_pages(
     result = CliRunner().invoke(app, ["fetch", "--endpoint", worker_url, "--interval", "0"])
     assert result.exit_code == 0, result.output
     assert "Fetched 2, errors 0, whole page 1." in result.stdout
-    assert result.stderr == ""
+    assert result.stderr == "WHOLE PAGE saved https://example.com/article\n"
     assert "No ERROR articles." in _run("errors")
 
 

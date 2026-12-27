@@ -172,7 +172,39 @@ with `null` when no element qualified and it converted the whole page:
 Fetched 10, errors 0, whole page 3.
 ```
 
-Use `--no-main-content` to save whole pages, or when your endpoint rejects unknown keys. Only `url` is sent then:
+Each of them is also listed as it is saved, so you can see which sites need a CSS selector:
+
+```text
+WHOLE PAGE saved https://example.com/article
+```
+
+For these sites, name the element that holds the article in the `[css_selectors]` section of `filter.ini`.
+Each line is a URL pattern (a Python regex, as in the other sections), spaces, then a CSS selector:
+
+```ini
+[css_selectors]
+patterns =
+    ^https?://example\.com/blog/  .post-body
+    ^https?://example\.com/       #article-body
+```
+
+The first matching line wins, so put rules for specific paths first. A subdomain needs a pattern that matches it,
+e.g. `^https?://([^/]+\.)?example\.com/`. Use `--config` to read another file.
+`fetch` adds the selector to the request as the optional `cssSelector`. It should take precedence over `mainContent`:
+
+```json
+{"url": "https://example.com/article", "mainContent": true, "cssSelector": "#article-body"}
+```
+
+When almost no text comes back (fewer than 50 characters), the selector probably matches nothing on that page.
+The article is not saved but marked `ERROR`: fix the selector, then run `filter` and `fetch` again.
+
+```text
+ERROR fetching https://example.com/article: CSS selector '#article-body' left almost no text (0 characters)
+```
+
+Use `--no-main-content` to save whole pages, or when your endpoint rejects unknown keys.
+Only `url` is sent then, and `[css_selectors]` is not used:
 
 ```bash
 chrome2foam fetch --no-main-content
@@ -553,8 +585,39 @@ Fetched 10, errors 0, without tags 1.
 Fetched 10, errors 0, whole page 3.
 ```
 
+保存するときに URL も1件ずつ出すので、CSS セレクタの設定が要るサイトが分かります:
+
+```text
+WHOLE PAGE saved https://example.com/article
+```
+
+このようなサイトでは、本文が入っている要素を `filter.ini` の `[css_selectors]` に書いてください。
+1行に、URL のパターン（ほかの節と同じ Python の正規表現）、空白、CSS セレクタの順に書きます:
+
+```ini
+[css_selectors]
+patterns =
+    ^https?://example\.com/blog/  .post-body
+    ^https?://example\.com/       #article-body
+```
+
+上から順に見て、最初に当たった行を使うので、特定のパスの行を先に書きます。サブドメインも含めるときは、
+`^https?://([^/]+\.)?example\.com/` のように、当てはまるパターンにします。別のファイルを読むときは `--config` を使います。
+`fetch` は、当てはまる記事のリクエストに、任意の `cssSelector` を付けます。`mainContent` より優先されるものとして送ります:
+
+```json
+{"url": "https://example.com/article", "mainContent": true, "cssSelector": "#article-body"}
+```
+
+返ってきた本文がほとんどないとき（50文字未満）は、セレクタがそのページのどの要素にも一致していないと考えられます。
+記事は保存せずに `ERROR` にするので、セレクタを直してから `filter` -> `fetch` で取り直してください。
+
+```text
+ERROR fetching https://example.com/article: CSS selector '#article-body' left almost no text (0 characters)
+```
+
 ページ全体を保存したいときや、エンドポイントが知らないキーを拒否するときは、`--no-main-content` を付けてください。
-`url` だけを送ります:
+`url` だけを送り、`[css_selectors]` も使いません:
 
 ```bash
 chrome2foam fetch --no-main-content

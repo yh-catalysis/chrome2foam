@@ -83,3 +83,17 @@ patterns =
     # (remove the leading # to activate a pattern)
     # /Shopping
     # /Social
+
+# ============================================================
+# [css_selectors]  Main content of sites where `fetch` saves the whole page.
+# One rule per line: a URL pattern, spaces, then a CSS selector.
+# The first matching line wins, so put rules for specific paths first.
+# Subdomains count only if the pattern matches them:
+#   ^https?://example\.com/           example.com only
+#   ^https?://([^/]+\.)?example\.com/  example.com and its subdomains
+# ============================================================
+[css_selectors]
+patterns =
+    # (remove the leading # to activate a rule)
+    # ^https?://example\.com/blog/  .post-body
+    # ^https?://example\.com/       #article-body
