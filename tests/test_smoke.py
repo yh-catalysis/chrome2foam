@@ -93,7 +93,10 @@ def test_sync_filter_fetch(
 
     assert "Fetched 1, errors 0." in _run("fetch", "--endpoint", worker_url, "--secret", "token")
     assert _FakeWorker.received == [
-        ("Bearer token", {"url": "https://example.com/article", "mainContent": True})
+        (
+            "Bearer token",
+            {"url": "https://example.com/article", "mainContent": True, "multiPage": True},
+        )
     ]
 
     saved = list(Path("inbox/Bar").glob("*-Article.md"))
@@ -164,3 +167,51 @@ def test_fetch_no_main_content(
 
     _run("fetch", "--endpoint", worker_url, "--no-main-content")
     assert [body for _, body in _FakeWorker.received] == [{"url": "https://example.com/article"}]
+
+
+@pytest.mark.parametrize(
+    ("args", "keys"),
+    [
+        ([], {"mainContent", "multiPage"}),
+        (["--no-multi-page"], {"mainContent"}),
+        (["--no-main-content"], set()),
+        (["--no-main-content", "--multi-page"], {"multiPage"}),
+    ],
+)
+def test_fetch_request_keys(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    worker_url: str,
+    args: list[str],
+    keys: set[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("Bookmarks").write_text(json.dumps(BOOKMARKS), encoding="utf-8")
+    _run("sync", "--bookmarks", "Bookmarks")
+    _run("filter")
+
+    _run("fetch", "--endpoint", worker_url, *args)
+    [(_, body)] = _FakeWorker.received
+    assert body == {"url": "https://example.com/article", **dict.fromkeys(keys, True)}
+
+
+def test_fetch_lists_partial_articles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worker_url: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("Bookmarks").write_text(json.dumps(BOOKMARKS), encoding="utf-8")
+    url = "https://example.com/article"
+    _FakeWorker.metadata[url] = {
+        "multiPage": {
+            "pages": [url],
+            "complete": False,
+            "stopReason": "failed",
+            "error": "HTTP 503",
+        }
+    }
+    _run("sync", "--bookmarks", "Bookmarks")
+
+    result = CliRunner().invoke(app, ["fetch", "--endpoint", worker_url, "--interval", "0"])
+    assert result.exit_code == 0, result.output
+    assert "Fetched 2, errors 0, partial 1." in result.stdout
+    assert result.stderr == f"PARTIAL saved {url}: failed: HTTP 503 after 1 page(s)\n"

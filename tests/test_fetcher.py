@@ -78,6 +78,29 @@ def test_whole_page(monkeypatch: pytest.MonkeyPatch, metadata: object, whole_pag
     assert fetch_markdown(ARTICLE.url, ENDPOINT).whole_page is whole_page
 
 
+@pytest.mark.parametrize(
+    ("multi_page", "reason"),
+    [
+        ({"complete": True, "stopReason": "no_next_page", "pages": ["a"]}, None),
+        (
+            {"complete": False, "stopReason": "max_pages", "pages": ["a"] * 10},
+            "max_pages after 10 page(s)",
+        ),
+        ({"complete": False}, "unknown reason"),
+        ({"stopReason": "max_pages"}, None),
+        ("max_pages", None),
+        (None, None),
+    ],
+)
+def test_partial_reason(
+    monkeypatch: pytest.MonkeyPatch, multi_page: object, reason: str | None
+) -> None:
+    body = {"markdown": "# Hello", "metadata": {"multiPage": multi_page}}
+    _respond(monkeypatch, httpx.Response(200, json=body))
+    result = fetch_markdown("https://example.com/", "https://w.example", multi_page=True)
+    assert result.partial_reason == reason
+
+
 def test_error_message_from_json_body(monkeypatch: pytest.MonkeyPatch) -> None:
     body = {"error": {"message": "Failed to fetch https://example.com/article: HTTP 403 Forbidden"}}
     message = _error_message(monkeypatch, httpx.Response(502, json=body))

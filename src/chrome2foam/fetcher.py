@@ -20,6 +20,9 @@ from chrome2foam.hashtags import escape_hashtags
 from chrome2foam.models import Article
 
 _MAX_REASON_CHARS = 200
+_TIMEOUT = 30.0
+# The endpoint reads several pages before it answers.
+_MULTI_PAGE_TIMEOUT = 90.0
 # The reason the endpoint gives when the source site answered with a non-2xx status.
 _SOURCE_STATUS = re.compile(r"^Failed to fetch \S+: HTTP (\d{3})\b")
 _GONE_STATUSES = frozenset({404, 410})
@@ -47,6 +50,17 @@ class FetchError(Exception):
     def gone(self) -> bool:
         """Whether the source site says the page no longer exists (404 or 410)."""
         return self.source_status_code in _GONE_STATUSES
+
+
+def _partial_reason(body: object) -> str | None:
+    """Return why ``metadata.multiPage`` is not complete; None when it is, or is absent."""
+    multi_page = _metadata(body, "multiPage")
+    if multi_page is None or multi_page.get("complete") is not False:
+        return None
+    details = [multi_page.get("stopReason"), multi_page.get("error")]
+    reason = ": ".join(_shorten(d) for d in details if isinstance(d, str)) or "unknown reason"
+    pages = multi_page.get("pages")
+    return f"{reason} after {len(pages)} page(s)" if isinstance(pages, list) else reason
 
 
 class EmptySelectionError(Exception):
@@ -92,6 +106,8 @@ class FetchResult:
     tag_error: str | None = None
     # Whether the endpoint found no main content and converted the whole page.
     whole_page: bool = False
+    # Why the endpoint stopped before the last page of the article, or None.
+    partial_reason: str | None = None
 
 
 def _metadata(body: object, key: str) -> dict[str, Any] | None:
@@ -137,10 +153,10 @@ def fetch_markdown(
     url: str,
     endpoint: str,
     secret: str | None = None,
-    timeout: float = 30.0,
     *,
     main_content: bool = True,
     css_selector: str | None = None,
+    multi_page: bool = False,
 ) -> FetchResult:
     """POST *url* to the Cloudflare Workers *endpoint* and return its Markdown.
 
@@ -148,12 +164,15 @@ def fetch_markdown(
     without touching the DB session.  With *main_content*, the endpoint is asked
     to leave out the menus and lists around the article.  *css_selector* names the
     element to convert; raises EmptySelectionError when it holds almost no text.
+    With *multi_page*, the endpoint is asked to join the pages of an article.
     """
     payload: dict[str, Any] = {"url": url}
     if main_content:
         payload["mainContent"] = True
     if css_selector:
         payload["cssSelector"] = css_selector
+    if multi_page:
+        payload["multiPage"] = True
     headers: dict[str, str] = {}
     if secret:
         headers["Authorization"] = f"Bearer {secret}"
@@ -161,7 +180,7 @@ def fetch_markdown(
         endpoint,
         json=payload,
         headers=headers,
-        timeout=timeout,
+        timeout=_MULTI_PAGE_TIMEOUT if multi_page else _TIMEOUT,
     )
     if not resp.is_success:
         status = f"HTTP {resp.status_code} {resp.reason_phrase}".rstrip()
@@ -180,7 +199,7 @@ def fetch_markdown(
     if css_selector:
         _check_selection(markdown, css_selector)
     tag_status, tag_error = _tag_report(body)
-    return FetchResult(markdown, tag_status, tag_error, _is_whole_page(body))
+    return FetchResult(markdown, tag_status, tag_error, _is_whole_page(body), _partial_reason(body))
 
 
 def local_date(utc: datetime) -> date:
